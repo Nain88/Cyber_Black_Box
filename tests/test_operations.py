@@ -7,6 +7,19 @@ from scripts._isolated_runtime import clean_environment, isolated_settings
 from cbb.service import Service
 
 
+def test_capture_lock_file_survives_and_does_not_prevent_reopening(tmp_path):
+    from cbb.cli import exclusive
+
+    lock_file = tmp_path / 'sensor.lock'
+    lock_file.write_text('1234')
+    with exclusive(tmp_path, lock_name='sensor.lock'):
+        with pytest.raises(RuntimeError, match='directory is in use'):
+            with exclusive(tmp_path, lock_name='sensor.lock'):
+                pytest.fail('Concurrent capture acquired the same lock')
+    with exclusive(tmp_path, lock_name='sensor.lock'):
+        assert lock_file.is_file()
+
+
 def test_script_fixture_ignores_live_deployment_environment(tmp_path, monkeypatch):
     live_db = tmp_path / "live.sqlite3"
     with sqlite3.connect(live_db) as conn:

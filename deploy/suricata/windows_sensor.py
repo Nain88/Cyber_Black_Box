@@ -9,6 +9,10 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
+import psutil
+
+from cbb.cli import exclusive
+
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat()
@@ -21,20 +25,37 @@ def main():
     p.add_argument('--seconds', type=int, default=900)
     p.add_argument('--max-mib', type=int, default=256)
     p.add_argument('--continuous', action='store_true')
+    p.add_argument('--output', type=Path)
     args = p.parse_args()
     if not 30 <= args.seconds <= 86400 or not 16 <= args.max_mib <= 4096:
         p.error('Select 30–86400 seconds and 16–4096 MiB')
     root = Path(__file__).resolve().parents[2]
-    output = root / 'sensor-data'
-    output.mkdir(exist_ok=True)
+    output = args.output.resolve() if args.output else root / 'sensor-data'
+    try:
+        with exclusive(output, lock_name='sensor.lock', busy_message='A Windows capture already owns this output directory.'):
+            run_capture(args, root, output)
+    except (RuntimeError, OSError, psutil.AccessDenied) as exc:
+        p.exit(1, f'Suricata capture could not start or finish: {exc}\n')
+
+
+def run_capture(args, root, output):
     install = Path(os.environ['ProgramFiles']) / 'Suricata'
     exe = install / 'suricata.exe'
     config = install / 'suricata.yaml'
-    lock = output / 'sensor.lock'
-    with lock.open('x') as f:
-        f.write(str(os.getpid()))
-    info = {'platform':'Windows/Npcap', 'scope':'Traffic on the selected adapter only', 'interface':args.label, 'mode':'continuous' if args.continuous else 'lab', 'state':'STARTING','started_at':timestamp()}
     manifest = output / 'sensor-status.json'
+    previous = {}
+    if manifest.is_file():
+        try:
+            previous = json.loads(manifest.read_text(encoding='utf-8'))
+        except ValueError:
+            pass
+    if isinstance(previous, dict) and previous.get('state') == 'RUNNING' and type(previous.get('pid')) is int and previous['pid'] > 0:
+        try:
+            if psutil.Process(previous['pid']).name().casefold() == exe.name.casefold():
+                raise RuntimeError('The previous Suricata process is still running. Stop it before restarting this capture.')
+        except psutil.NoSuchProcess:
+            pass
+    info = {'platform':'Windows/Npcap', 'scope':'Traffic on the selected adapter only', 'interface':args.label, 'mode':'continuous' if args.continuous else 'lab', 'state':'STARTING','started_at':timestamp()}
     def save():
         info['updated_at'] = timestamp()
         tmp = manifest.with_suffix('.tmp')
@@ -84,7 +105,7 @@ def main():
                 try:child.send_signal(signal.CTRL_BREAK_EVENT);child.wait(timeout=12)
                 except (OSError, subprocess.TimeoutExpired):child.terminate();child.wait(timeout=8);info['stop_method']='TERMINATED'
         finally:
-            info.update(state='STOPPED',exit_code=child.returncode if child else None);save();lock.unlink(missing_ok=True)
+            info.update(state='STOPPED',exit_code=child.returncode if child else None);save()
 
 
 if __name__=='__main__':main()

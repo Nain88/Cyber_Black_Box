@@ -77,7 +77,7 @@ if ($Data -eq 'data' -and $Port -eq 8765 -and (Test-Path -LiteralPath 'sensor-ag
 }
 try {
     $nativeConfig=Join-Path $projectRoot 'sensor-data\native-capture.json'
-    if ($sensorProcess -and (Test-Path -LiteralPath $nativeConfig) -and -not (Test-Path -LiteralPath 'sensor-data\sensor.lock')) {
+    if ($sensorProcess -and (Test-Path -LiteralPath $nativeConfig)) {
         $adapter=(Get-Content -Raw -LiteralPath $nativeConfig | ConvertFrom-Json).interface
         if ($adapter -match '^[A-Za-z0-9 ._-]{1,100}$') {
             $captureScript=Join-Path $PSScriptRoot 'start-suricata-windows.ps1'
