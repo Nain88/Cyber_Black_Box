@@ -68,6 +68,8 @@ class Spool:
             END;
             COMMIT;
         """)
+        self.db.execute("""CREATE INDEX IF NOT EXISTS queue_source_age
+            ON events(state,json_extract(body,'$.source_type'),created_at)""")
         self.db.commit()
         boot_signature = sha(str(int(psutil.boot_time())).encode())[:32]
         self.boot_id = self.get("boot_signature")
@@ -119,10 +121,12 @@ class Spool:
 
     def status(self):
         with self.lock:
+            oldest = dict(self.db.execute("""SELECT json_extract(body,'$.source_type'),MIN(created_at)
+                FROM events WHERE state='QUEUED' GROUP BY json_extract(body,'$.source_type')"""))
             counts = dict(self.db.execute("SELECT state,COUNT(*) FROM events GROUP BY state").fetchall())
             used = self.db.execute("SELECT bytes FROM spool_usage WHERE id=1").fetchone()[0]
         allocated = sum(path.stat().st_size for path in self.root.glob("spool.sqlite3*") if path.exists())
-        return {"allocated_bytes": allocated, "queued": counts.get("QUEUED", 0), "awaiting_seal": counts.get("STAGED", 0), "quarantined": counts.get("QUARANTINED", 0), "blocked": counts.get("BLOCKED", 0), "bytes": used, "max_bytes": self.max_bytes}
+        return {"oldest_queued_by_source": oldest, "last_delivery_errors": self.get("last_delivery_errors", {}), "allocated_bytes": allocated, "queued": counts.get("QUEUED", 0), "awaiting_seal": counts.get("STAGED", 0), "quarantined": counts.get("QUARANTINED", 0), "blocked": counts.get("BLOCKED", 0), "bytes": used, "max_bytes": self.max_bytes}
 
     def close(self):
         self.db.close()
@@ -212,11 +216,24 @@ class Agent:
             self.start_watchdog()
         self.errors.pop("heartbeat", None)
 
+    def delivery_request(self, sources, method, url, **kwargs):
+        try:
+            response = self.client.request(method, url, **kwargs)
+            response.raise_for_status()
+            return response
+        except httpx.HTTPError as exc:
+            errors = self.spool.get("last_delivery_errors", {})
+            for source in sources:
+                errors[source] = {"at": now(), "message": str(exc)[:300]}
+            self.spool.set("last_delivery_errors", errors)
+            raise
+
     def flush(self):
         batch = self.spool.batch()
         if batch:
-            response = self.client.post("/api/v1/ingest/events", json={"batch_id": uid(), "events": [json.loads(r["body"]) for r in batch]})
-            response.raise_for_status()
+            items = [json.loads(r["body"]) for r in batch]
+            response = self.delivery_request({event["source_type"] for event in items}, "POST", "/api/v1/ingest/events",
+                                             json={"batch_id": uid(), "events": items})
             by_sequence = {json.loads(r["body"])["source_seq"]: r["id"] for r in batch}
             with self.spool.lock, self.spool.db:
                 for item in response.json()["items"]:
@@ -232,10 +249,9 @@ class Agent:
                     else:
                         self.spool.db.execute("UPDATE events SET state='BLOCKED',error=? WHERE id=?", (dumps(item)[:2000], identity))
         with self.spool.lock:
-            pending = [dict(r) for r in self.spool.db.execute("SELECT id,receipt FROM events WHERE state IN ('STAGED','QUARANTINED') ORDER BY id LIMIT 50")]
+            pending = [dict(r) for r in self.spool.db.execute("SELECT id,receipt,json_extract(body,'$.source_type') AS source FROM events WHERE state IN ('STAGED','QUARANTINED') ORDER BY id LIMIT 50")]
         for item in pending:
-            response = self.client.get("/api/v1/receipts/" + item["receipt"])
-            response.raise_for_status()
+            response = self.delivery_request([item["source"]], "GET", "/api/v1/receipts/" + item["receipt"])
             receipt = response.json()
             with self.spool.lock, self.spool.db:
                 if receipt["state"] == "SEALED":
