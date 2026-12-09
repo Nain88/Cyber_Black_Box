@@ -48,10 +48,14 @@ def select_windows(service, start, end, asset_id=None, snapshot=None):
         items = rows(c, query.order_by(D.evidence.c.sequence).limit(100001))
     if len(items) > 100000:
         raise DomainError("MODEL_RANGE_TOO_LARGE", "Narrow the range to at most 100,000 evidence records", 422)
+    return group_windows(items, "received_at"), snapshot
+
+
+def group_windows(items, clock):
     grouped = {}
     for item in items:
         env = loads(item["envelope"])
-        stamp = time_number(item["received_at"])
+        stamp = time_number(item[clock])
         bucket = int(stamp // WINDOW_SECONDS) * WINDOW_SECONDS
         key = (item["asset_id"], bucket)
         if key not in grouped:
@@ -77,7 +81,16 @@ def select_windows(service, start, end, asset_id=None, snapshot=None):
         for field in ("processes", "destinations", "paths"):
             del w[field]
         result.append(w)
-    return result, snapshot
+    return result
+
+
+def fit_windows(training, holdout):
+    x = np.log1p(np.array([w["counts"] for w in training], dtype=float))
+    x_holdout = np.log1p(np.array([w["counts"] for w in holdout], dtype=float))
+    model = IsolationForest(n_estimators=100, max_samples=min(256, len(training)), contamination=.05, random_state=42, n_jobs=1)
+    model.fit(x)
+    predictions = model.predict(x_holdout)
+    return model, predictions
 
 
 def train(service, payload):
@@ -104,11 +117,7 @@ def train(service, payload):
         existing = row(c, select(D.models).where(D.models.c.id == model_id))
     if existing:
         return {"model_id": model_id, "duplicate": True, "manifest": loads(existing["manifest"])}
-    x = np.log1p(np.array([w["counts"] for w in training], dtype=float))
-    x_holdout = np.log1p(np.array([w["counts"] for w in holdout], dtype=float))
-    model = IsolationForest(n_estimators=100, max_samples=min(256, len(x)), contamination=.05, random_state=42, n_jobs=1)
-    model.fit(x)
-    predictions = model.predict(x_holdout)
+    model, predictions = fit_windows(training, holdout)
     false_positives = int(np.sum(predictions == -1))
     buffer = io.BytesIO()
     joblib.dump(model, buffer, compress=3)
@@ -116,7 +125,7 @@ def train(service, payload):
     digest = sha(encoded)
     path = service.root / "models" / (model_id + ".joblib")
     atomic_write(path, encoded)
-    manifest = {"model_id": model_id, "algorithm": "IsolationForest", "implementation": "scikit-learn", "library_version": sklearn.__version__, "feature_version": "1.0.0", "features": FEATURES, "transform": "log1p", "window_seconds": WINDOW_SECONDS, "clock_basis": "received_at", "input_sha256": input_digest, "model_sha256": digest, "snapshot_sequence": str(snapshot), "baseline_start": parse_time(payload["start"]), "baseline_end": parse_time(payload["end"]), "training_windows": len(training), "holdout_windows": len(holdout), "training_evidence_ids": training_ids, "holdout_evidence_ids": holdout_ids, "train_last_window": training[-1]["start"], "holdout_first_window": holdout[0]["start"], "median_features": np.median(np.array([w["counts"] for w in training]), axis=0).tolist(), "training_review": {"confirmed_benign": True, "actor_id": payload.get("actor_id", "job-initiator"), "note": str(payload.get("review_note", "Reviewer confirmed selected interval benign"))[:2000]}, "parameters": {"n_estimators": 100, "contamination": .05, "random_state": 42, "max_samples": min(256, len(x))}, "evaluation": {"benign_holdout_false_positives": false_positives, "benign_holdout_windows": len(holdout), "false_positive_rate": false_positives / len(holdout), "attack_recall": None, "precision": None, "limitation": "Only a reviewed benign holdout was evaluated. Attack recall and precision require separately labeled attack data."}, "created_at": now(), "path": "models/" + path.name}
+    manifest = {"model_id": model_id, "algorithm": "IsolationForest", "implementation": "scikit-learn", "library_version": sklearn.__version__, "feature_version": "1.0.0", "features": FEATURES, "transform": "log1p", "window_seconds": WINDOW_SECONDS, "clock_basis": "received_at", "input_sha256": input_digest, "model_sha256": digest, "snapshot_sequence": str(snapshot), "baseline_start": parse_time(payload["start"]), "baseline_end": parse_time(payload["end"]), "training_windows": len(training), "holdout_windows": len(holdout), "training_evidence_ids": training_ids, "holdout_evidence_ids": holdout_ids, "train_last_window": training[-1]["start"], "holdout_first_window": holdout[0]["start"], "median_features": np.median(np.array([w["counts"] for w in training]), axis=0).tolist(), "training_review": {"confirmed_benign": True, "actor_id": payload.get("actor_id", "job-initiator"), "note": str(payload.get("review_note", "Reviewer confirmed selected interval benign"))[:2000]}, "parameters": {"n_estimators": 100, "contamination": .05, "random_state": 42, "max_samples": min(256, len(training))}, "evaluation": {"benign_holdout_false_positives": false_positives, "benign_holdout_windows": len(holdout), "false_positive_rate": false_positives / len(holdout), "attack_recall": None, "precision": None, "limitation": "Only a reviewed benign holdout was evaluated. Attack recall and precision require separately labeled attack data."}, "created_at": now(), "path": "models/" + path.name}
     atomic_write(path.with_suffix(".json"), canon(manifest))
     with service.db.tx() as c:
         c.execute(update(D.models).values(active=False))
