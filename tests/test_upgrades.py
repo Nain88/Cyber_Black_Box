@@ -194,6 +194,10 @@ def test_sensor_health_freshness_and_missing_input(tmp_path):
     health=input_health([str(eve),str(tmp_path/'missing.json')])
     assert health[0]['sensor']['fresh'] is False
     assert health[1]['state']=='MISSING'
+    (tmp_path/'sensor-status.json').write_text(json.dumps({'state':'RUNNING','updated_at':'2020-01-01T00:00:00'}))
+    health=input_health([str(eve)])
+    assert health[0]['state']=='READABLE'
+    assert health[0]['sensor']=={'state':'STATUS_UNAVAILABLE','fresh':False}
 
 def test_vendor_probe_does_not_wait_for_inherited_service_pipe(tmp_path):
     import sys,time

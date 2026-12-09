@@ -353,7 +353,6 @@ def create_app(settings=None):
     @app.get("/api/v1/collectors")
     def collectors(u=Depends(user)):
         with service.db.read() as c:
-            result=rows(c,select(D.collectors))
             scope = service.scope_evidence(u)
             source_query = select(D.evidence.c.collector_id, D.evidence.c.source_type,
                                   func.max(D.evidence.c.received_at).label("last_received"))
@@ -362,10 +361,20 @@ def create_app(settings=None):
             sources = {}
             for item in rows(c, source_query.group_by(D.evidence.c.collector_id, D.evidence.c.source_type)):
                 sources.setdefault(item["collector_id"], []).append(item)
+            query=select(D.collectors)
+            if u["role"] in ("reviewer", "auditor"):
+                query=query.where(D.collectors.c.id.in_(sources))
+            result=rows(c,query)
             for r in result:
                 r["sources"] = sources.get(r["id"], [])
-                r.pop("token_hash",None);r["health"]=loads(r["health"],{});r["configuration"]=loads(r["configuration"],{})
-                r["online"]=bool(r["last_heartbeat"] and time.time()-datetime.fromisoformat(r["last_heartbeat"].replace("Z","+00:00")).timestamp()<90)
+                r.pop("token_hash",None)
+                if u["role"]=="admin":
+                    r["health"]=loads(r["health"],{})
+                    r["configuration"]=loads(r["configuration"],{})
+                else:
+                    for field in ("health","configuration","config_version","cert_fingerprint"):
+                        r.pop(field,None)
+                r["online"]=bool(r["state"]=="ACTIVE" and r["last_heartbeat"] and 0<=time.time()-datetime.fromisoformat(r["last_heartbeat"].replace("Z","+00:00")).timestamp()<90)
             return result
 
     @app.post("/api/v1/collectors/{collector_id}/revoke")
@@ -375,16 +384,22 @@ def create_app(settings=None):
 
     @app.put("/api/v1/collectors/{collector_id}/configuration")
     def configure_collector(collector_id:str,body:dict,u=Depends(admin)):
-        if not isinstance(body.get("paths",[]),list) or len(body.get("paths",[]))>50:raise DomainError("INVALID_CONFIG","Provide at most 50 watched paths",422)
+        paths=body.get("paths",[])
+        if not isinstance(paths,list) or len(paths)>50 or any(not isinstance(path,str) for path in paths):
+            raise DomainError("INVALID_CONFIG","Provide at most 50 watched path strings",422)
         channels = body.get("channels", ["System"])
         if not isinstance(channels, list) or len(channels) > 50 or any(not isinstance(x, str) for x in channels):
             raise DomainError("INVALID_CONFIG", "Provide at most 50 channel names", 422)
         with service.db.tx() as c:
             col=row(c,select(D.collectors).where(D.collectors.c.id==collector_id))
             if not col:raise DomainError("NOT_FOUND","Collector not found",404)
+            if paths and loads(col['health'],{}).get('profile')=='docker-demo':
+                raise DomainError("INVALID_CONFIG","The Docker demo collector only receives synthetic records. Clear watched file paths before saving.",422)
             intake=body.get('intake_case_id',loads(col['configuration']).get('intake_case_id'))
+            if intake is not None and not isinstance(intake,str):
+                raise DomainError("INVALID_CONFIG","Select a valid automatic intake case",422)
             if intake:service.allowed_case(c,u,intake,write=True)
-            conf={"paths":[str(x)[:500] for x in body.get("paths",[])],"channels":[str(x)[:100] for x in body.get("channels",["System"])],"poll_seconds":max(2,min(60,body_integer(body,"poll_seconds",5))),"max_file_bytes":min(20971520,max(1024,body_integer(body,"max_file_bytes",20971520)))}
+            conf={"paths":[path[:500] for path in paths],"channels":[channel[:100] for channel in channels],"poll_seconds":max(2,min(60,body_integer(body,"poll_seconds",5))),"max_file_bytes":min(20971520,max(1024,body_integer(body,"max_file_bytes",20971520)))}
             conf['intake_case_id']=intake or None
             c.execute(update(D.collectors).where(D.collectors.c.id==collector_id).values(configuration=dumps(conf),config_version=col["config_version"]+1));service.audit(c,u["id"],"COLLECTOR_CONFIGURED",collector_id,details=conf)
         return {"ok":True}
@@ -751,6 +766,13 @@ def create_app(settings=None):
             service.audit(c,u['id'],'REPORT_DOWNLOAD',ex['case_id'],details={'package_id':eid,'format':format})
         suffix=format+('.signature.json' if signature else '')
         return Response(content,media_type='application/json' if signature else formats[format][1],headers={'Content-Disposition':f'attachment; filename="case-{eid}.{suffix}"','X-Signature-Scope':'Detached Ed25519 signature and signed ZIP manifest'})
+
+    @app.get("/api/v1/models/lab-results")
+    def lab_results(u=Depends(user)):
+        report = Path(__file__).resolve().parents[1] / "output/loghub-linux/training-report.json"
+        if not report.is_file():
+            return {"report": None}
+        return {"report": json.loads(report.read_text(encoding="utf-8"))}
 
     @app.get("/api/v1/models")
     def model_list(u=Depends(user)):

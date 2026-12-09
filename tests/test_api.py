@@ -56,6 +56,51 @@ def test_single_use_enrollment_and_revocation(app_client):
     assert c.post("/api/v1/collectors/heartbeat",json={},headers=headers).status_code==401
 
 
+def test_collector_diagnostics_and_visibility_are_role_scoped(app_client):
+    app, admin = app_client
+    token = admin.post('/api/v1/enrollments', json={'name': 'Private endpoint', 'os': 'Windows'}).json()['token']
+    identity = admin.post('/api/v1/collectors/enroll', json={'token': token}).json()
+    owner = admin.get('/api/v1/collectors').json()[0]
+    assert owner['id'] == identity['collector_id'] and 'configuration' in owner
+    case_id = admin.get('/api/v1/cases').json()[0]['id']
+    imported = admin.post('/api/v1/imports', json={
+        'case_id': case_id, 'source_type': 'lab.fixture', 'format': 'text', 'content': 'Visible case fixture',
+    })
+    assert imported.status_code == 201
+    for role in ('reviewer', 'auditor', 'investigator'):
+        credentials = {'username': 'test-' + role, 'password': 'valid-test-password-123'}
+        created = admin.post('/api/v1/users', json={**credentials, 'role': role})
+        assert created.status_code == 200
+        with TestClient(app) as client:
+            assert client.post('/api/v1/auth/session', json=credentials).status_code == 200
+            result = client.get('/api/v1/collectors').json()
+            if role == 'investigator':
+                assert any(item['id'] == owner['id'] for item in result)
+            else:
+                assert result == []
+                assert admin.post(f'/api/v1/cases/{case_id}/members', json={'user_id': created.json()['id']}).status_code == 200
+                result = client.get('/api/v1/collectors').json()
+                assert len(result) == 1 and result[0]['id'] != owner['id']
+                assert result[0]['sources'][0]['source_type'] == 'lab.fixture'
+            assert all(not {'health', 'configuration', 'cert_fingerprint', 'token_hash'} & item.keys() for item in result)
+
+
+def test_docker_demo_collector_accepts_intake_without_file_watches(app_client):
+    _, admin = app_client
+    case = admin.get('/api/v1/cases').json()[0]
+    token = admin.post('/api/v1/enrollments', json={'name': 'Fixture delivery', 'os': 'Linux'}).json()['token']
+    identity = admin.post('/api/v1/collectors/enroll', json={'token': token}).json()
+    authorization = {'Authorization': 'Bearer ' + identity['token']}
+    assert admin.post('/api/v1/collectors/heartbeat', json={'profile': 'docker-demo'}, headers=authorization).status_code == 200
+    route = '/api/v1/collectors/' + identity['collector_id'] + '/configuration'
+    assert admin.put(route, json={'paths': ['/outside'], 'intake_case_id': case['id']}).status_code == 422
+    assert admin.put(route, json={'paths': [], 'intake_case_id': {'id': case['id']}}).status_code == 422
+    assert admin.put(route, json={'paths': [], 'intake_case_id': case['id']}).status_code == 200
+    applied = admin.post('/api/v1/collectors/heartbeat', json={'profile': 'docker-demo'}, headers=authorization).json()
+    assert applied['configuration']['intake_case_id'] == case['id']
+    assert applied['configuration']['paths'] == []
+
+
 def test_cloud_refuses_insecure_defaults(tmp_path):
     with pytest.raises(ValueError,match="PostgreSQL"):Settings(data=tmp_path,mode="cloud").prepare()
 
