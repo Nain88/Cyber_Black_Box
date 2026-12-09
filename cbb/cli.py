@@ -16,10 +16,10 @@ from .crypto import uid, now, sha, dumps, canon, atomic_write
 
 
 @contextmanager
-def exclusive(data):
+def exclusive(data, *, lock_name="server.lock", busy_message="This data directory is in use. Stop its server before an offline operation."):
     data.mkdir(parents=True,exist_ok=True)
-    handle=(data/"server.lock").open("a+b")
-    handle.seek(0);handle.write(b"0");handle.flush();handle.seek(0)
+    handle=(data/lock_name).open("a+b")
+    handle.seek(0)
     try:
         if os.name=="nt":
             import msvcrt
@@ -28,7 +28,7 @@ def exclusive(data):
             import fcntl
             fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except OSError:
-        handle.close();raise RuntimeError("This data directory is in use. Stop its server before an offline operation.")
+        handle.close();raise RuntimeError(busy_message) from None
     try:yield
     finally:handle.close()
 
