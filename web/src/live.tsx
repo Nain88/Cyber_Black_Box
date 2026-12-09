@@ -69,7 +69,17 @@ export function LiveMonitor(){
    {rt.ollama&&<Panel title="Local AI"><div className="panel-content"><Badge>{rt.ollama.state||'UNKNOWN'}</Badge><p className="tool-version">{rt.ollama.model||'No model configured'}</p><small className="muted">Availability does not certify model accuracy. Review generated advice in Evidence assistant.</small></div></Panel>}
    {rt.suricata&&<Panel title="Network IDS"><div className="panel-content"><Badge>{rt.suricata.state||'UNKNOWN'}</Badge><p className="tool-version">{rt.suricata.version||'No executable detected on this server'}</p><small className="muted">Check sensor coverage below for a recent EVE input and the selected adapter.</small></div></Panel>}
   </div>}</State>}
-  {admin&&<Panel title="Sensor coverage" subtitle="A fresh heartbeat does not guarantee readable inputs. Expand errors before relying on coverage."><State state={collectors}><Table rows={collectors.data||[]} columns={[{label:'Sensor',render:r=><div className="table-title"><strong>{r.name}</strong><small>{String(parseJson(r.health,{})?.platform||'')}</small></div>},{label:'Heartbeat',render:r=><Badge tone={isOnline(r)?'green':'amber'}>{isOnline(r)?'Recent':'Offline / stale'}</Badge>},{label:'Last seen',render:r=><Stamp value={r.last_heartbeat}/>},{label:'Inputs and errors',render:r=>{const h=parseJson(r.health,{}) as Row;const errors=asArray(h?.errors);return <details><summary>{asArray(h?.network_inputs).length+asArray(h?.firewall_inputs).length} inputs{errors.length?` · ${errors.length} errors`:''}</summary><StructuredView value={{eve:h?.network_inputs,firewall:h?.firewall_inputs,errors:h?.errors}} empty="No inputs reported."/></details>}}]} empty="No collectors are enrolled yet."/></State></Panel>}
+  {admin&&<Panel title="Sensor coverage" subtitle="Check source readability and collector errors alongside the heartbeat."><State state={collectors}><Table rows={collectors.data||[]} columns={[
+   {label:'Sensor',render:r=><div className="table-title"><strong>{r.name}</strong><small>{String(parseJson(r.health,{})?.platform||'')}</small></div>},
+   {label:'Heartbeat',render:r=><Badge tone={isOnline(r)?'green':'amber'}>{r.state==='REVOKED'?'Revoked':isOnline(r)?'Recent':'Offline / stale'}</Badge>},
+   {label:'Last seen',render:r=><Stamp value={r.last_heartbeat}/>},
+   {label:'Inputs and errors',render:r=>{
+    const h=parseJson(r.health,{}) as Row;
+    const eve=asArray(h?.network_inputs),firewall=asArray(h?.firewall_inputs),zeek=asArray(h?.zeek_inputs);
+    const errors=Object.keys(h?.errors||{}).length;
+    return <details><summary>{eve.length+firewall.length+zeek.length} inputs{errors?` · ${errors} ${errors===1?'error':'errors'}`:''}</summary><StructuredView value={{eve,firewall,zeek,errors:h?.errors}} empty="No inputs reported."/></details>;
+   }},
+  ]} empty="No collectors are enrolled yet."/></State></Panel>}
   <Panel title="Incoming preserved logs" subtitle="Latest 100 records in your authorized scope. Use Evidence explorer for the complete paginated history.">
    <State state={events}><Table rows={recent} onRow={r=>go(routeQuery('evidence',{id:r.id}))} columns={[
     {label:'Observed activity',render:r=><div className="table-title"><strong>{r.summary||r.event_type}</strong><small>{r.source_type} · {r.event_type}</small></div>},
