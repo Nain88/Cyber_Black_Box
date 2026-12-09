@@ -194,3 +194,25 @@ def test_tail_resume_keeps_original_newlines(tmp_path):
         assert [base64.b64decode(e["raw_base64"]) for e in events] == [line1, line2]
     finally:
         agent.close()
+
+def test_delivery_diagnostics_keep_source_and_oldest_timestamp_after_restart(tmp_path):
+    def unavailable(request):
+        return httpx.Response(503)
+    client = httpx.Client(base_url="http://127.0.0.1:8765", transport=httpx.MockTransport(unavailable))
+    agent = Agent(config_for(tmp_path), client=client)
+    try:
+        agent.spool.enqueue(b"first", "linux.journal", "journal.entry")
+        first = agent.spool.status()["oldest_queued_by_source"]["linux.journal"]
+        agent.spool.enqueue(b"second", "linux.journal", "journal.entry")
+        with pytest.raises(httpx.HTTPStatusError):
+            agent.flush()
+    finally:
+        agent.close()
+    spool = Spool(tmp_path / "agent")
+    try:
+        status = spool.status()
+        assert status["oldest_queued_by_source"] == {"linux.journal": first}
+        assert status["queued"] == 2
+        assert "503" in status["last_delivery_errors"]["linux.journal"]["message"]
+    finally:
+        spool.close()

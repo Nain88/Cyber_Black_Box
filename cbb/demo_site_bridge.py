@@ -23,6 +23,11 @@ CURSOR_KEY = "docker_demo_cursor"
 SCENARIO_COUNTS = {"auth.failure": 6, "web.path": 5, "tcp.connection": 6}
 
 
+class DockerDemoAgent(Agent):
+    def health(self):
+        return {**super().health(), "profile": "docker-demo"}
+
+
 def docker(*args):
     command = subprocess.run(
         ["docker", *args], capture_output=True, text=True, encoding="utf-8",
@@ -141,7 +146,7 @@ def main():
                     parser.error("Collector credentials are required for --once.")
                 enroll(config_path)
             config = json.loads(config_path.read_text(encoding="utf-8"))
-            agent = Agent(config, root)
+            agent = DockerDemoAgent(config, root)
             try:
                 return run(agent, args.once)
             finally:
