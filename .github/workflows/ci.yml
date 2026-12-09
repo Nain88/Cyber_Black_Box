@@ -8,24 +8,38 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
+
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
 
+      # Validate cloud Docker Compose configuration
+      - name: Validate cloud Docker Compose configuration
+        if: runner.os == 'Linux'
+        env:
+          POSTGRES_PASSWORD: test-postgres-password
+          CBB_SIGNER_TOKEN: test-signer-token
+          CBB_HOST: cbb.example.com
+          CBB_PROXY_SECRET: test-proxy-secret
+        run: docker compose -f compose.cloud.yml config --quiet
+
+      # Setup Python
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # Build frontend before running Python tests
+      # Setup pnpm
       - uses: pnpm/action-setup@v4
         with:
           version: '10.20.0'
 
+      # Setup Node.js
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
 
+      # Build frontend before Python tests
       - run: pnpm --dir web install --frozen-lockfile
       - run: pnpm --dir web build
 
