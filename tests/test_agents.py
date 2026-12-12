@@ -119,6 +119,30 @@ def test_agent_keeps_raw_until_receipt_is_sealed(tmp_path):
         agent.close()
 
 
+def test_agent_resubmits_identical_event_after_missing_receipt(tmp_path):
+    submitted = []
+
+    def transport(request):
+        if request.method == "GET":
+            return httpx.Response(404, json={"code": "NOT_FOUND", "detail": "Receipt not found"})
+        submitted.append(json.loads(request.content)["events"][0])
+        state = "STAGED" if len(submitted) == 1 else "SEALED"
+        return httpx.Response(202, json={"items": [{"source_seq": "1", "outcome": "accepted",
+            "receipt_id": "r", "evidence_id": "e", "preservation_state": state}]})
+
+    client = httpx.Client(base_url="http://127.0.0.1", transport=httpx.MockTransport(transport))
+    agent = Agent(config_for(tmp_path), client=client)
+    try:
+        agent.spool.enqueue(b"sample", "linux.journal", "journal.entry")
+        agent.flush()
+        assert agent.spool.status()["queued"] == 1
+        agent.flush()
+        assert len(submitted) == 2 and submitted[0] == submitted[1]
+        assert agent.spool.status()["bytes"] == 0
+    finally:
+        agent.close()
+
+
 def test_agent_rejects_remote_http_and_untrusted_config(tmp_path):
     with pytest.raises(ValueError):
         secure_client({"server": "http://example.com", "token": "t"})

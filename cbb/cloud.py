@@ -73,9 +73,11 @@ def mega_file_handle(remote_path):
         rf"^-[^\s]{{3}}\s+\d+\s+\d+\s+[^\n]*?\b(H:[A-Za-z0-9_-]{{8}})\s+{re.escape(name)}\s*$",
         output, re.MULTILINE,
     )
-    if len(matches) != 1:
+    # MEGAcmd can repeat a listing row for the same remote node.
+    handles = set(matches)
+    if len(handles) != 1:
         raise DomainError("MEGA_FILE_IDENTITY", "Could not identify one exact MEGA archive file.", 503)
-    return matches[0]
+    return handles.pop()
 
 
 def held_segment_query():
