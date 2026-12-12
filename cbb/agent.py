@@ -251,7 +251,25 @@ class Agent:
         with self.spool.lock:
             pending = [dict(r) for r in self.spool.db.execute("SELECT id,receipt,json_extract(body,'$.source_type') AS source FROM events WHERE state IN ('STAGED','QUARANTINED') ORDER BY id LIMIT 50")]
         for item in pending:
-            response = self.delivery_request([item["source"]], "GET", "/api/v1/receipts/" + item["receipt"])
+            try:
+                response = self.delivery_request([item["source"]], "GET", "/api/v1/receipts/" + item["receipt"])
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 404:
+                    raise
+                try:
+                    problem = exc.response.json()
+                except ValueError:
+                    raise exc
+                if not isinstance(problem, dict) or problem.get("code") != "NOT_FOUND" or problem.get("detail") != "Receipt not found":
+                    raise
+                # Replay the original event with its original idempotency key.
+                # Quarantined evidence requires operator review.
+                with self.spool.lock, self.spool.db:
+                    self.spool.db.execute(
+                        "UPDATE events SET state='QUEUED',receipt=NULL,evidence=NULL "
+                        "WHERE id=? AND receipt=? AND state='STAGED'", (item["id"], item["receipt"])
+                    )
+                continue
             receipt = response.json()
             with self.spool.lock, self.spool.db:
                 if receipt["state"] == "SEALED":

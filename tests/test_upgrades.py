@@ -11,9 +11,20 @@ from test_api import app_client
 from cbb import db as D
 from cbb.crypto import uid,now,sha,canon,dumps,loads,verify_signature
 from cbb.service import row,rows,DomainError
-from cbb.cloud import expire_mega_logs,replicate_mega,restore_check
+from cbb.cloud import expire_mega_logs,mega_file_handle,replicate_mega,restore_check
 from cbb.assistant import analyze_case
 from cbb.verify import verify_package
+
+def test_mega_listing_requires_one_distinct_handle(monkeypatch):
+    line = "----    1 3450 03Dec2026 11:41:33 H:LPBQ1T7B segment.jsonl"
+    listing = [line, line, line]
+    monkeypatch.setattr("cbb.cloud.mega_command", lambda *args, **kwargs: "\n".join(listing))
+    assert mega_file_handle("/objects/segment.jsonl") == "H:LPBQ1T7B"
+    listing.append(line.replace("LPBQ1T7B", "ABCDEFGH"))
+    with pytest.raises(DomainError) as error:
+        mega_file_handle("/objects/segment.jsonl")
+    assert error.value.code == "MEGA_FILE_IDENTITY"
+
 
 def case_fixture(s):
     results=ingest(s,4);actor=uid();cid=uid();ids=[r['evidence_id'] for r in results]
