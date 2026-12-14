@@ -1,7 +1,7 @@
 import {SignalLines} from './motion';
 import React, {createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
 import {Check, CircleHelp, Copy, Layers3, LoaderCircle, ShieldAlert, TriangleAlert} from 'lucide-react';
-import {api, type Row, utc, short, pretty, statusTone, severityLabel} from './lib';
+import {api, type Row, pakistanTime, short, pretty, statusTone, severityLabel} from './lib';
 
 export type Session={user:Row;csrf:string};
 export type Context={session:Session;status:Row;revision:number;refresh:()=>void;notify:(message:string,kind?:string)=>void;modal:(title:string,content:ReactNode)=>void;close:()=>void;go:(path:string)=>void;act:(path:string,method:string,body?:unknown,message?:string)=>Promise<any>};
@@ -64,7 +64,7 @@ function looksLikeTime(key:string,v:unknown){return typeof v==='string'&&/(_at|t
 function Scalar({k,v}:{k:string;v:unknown}){
  if(v==null||v==='')return <span className="kv-empty">not set</span>;
  if(typeof v==='boolean')return <span className={v?'kv-bool-true':'kv-bool-false'}>{v?'Yes':'No'}</span>;
- if(looksLikeTime(k,v))return <time title={String(v)}>{utc(v)}</time>;
+ if(looksLikeTime(k,v))return <time title={String(v)}>{pakistanTime(v)}</time>;
  const s=String(v);
  if(/^[a-f0-9]{40,}$/i.test(s)||/sha|hash|signature|key|fingerprint|id$/i.test(k))return <code className="break">{s}</code>;
  return <span>{s}</span>;
@@ -90,7 +90,7 @@ export function StructuredView({value,raw=false,empty='No details recorded.'}:{v
 
 export function CopyButton({value,label='Copy'}:{value:string;label?:string}){const {notify}=useApp();return <button type="button" className="icon-button" title={label} aria-label={label} onClick={async e=>{e.stopPropagation();try{await navigator.clipboard.writeText(value);notify('Copied to clipboard')}catch{notify('Copy unavailable in this browser','error')}}}><Copy size={15}/></button>}
 export function Id({value}:{value:unknown}){return <span className="mono" title={String(value||'')}>{short(value)}</span>}
-export function Stamp({value}:{value:unknown}){return <time title={utc(value)}>{utc(value)}</time>}
+export function Stamp({value}:{value:unknown}){return <time title={pakistanTime(value)}>{pakistanTime(value)}</time>}
 
 /** Notices: warnings and errors stay expanded. Long informational text collapses to
  *  its first sentence so it does not push content below the fold; nothing is removed. */

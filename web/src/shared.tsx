@@ -30,7 +30,7 @@ export function EvidenceDetail({id}:{id:string}){
   <div className="actions"><Severity value={d.severity}/><Badge tone="blue">{d.source_type}</Badge><Badge tone="green">Sealed</Badge></div>
   <Tabs items={['Summary','Integrity','Envelope']} value={tab} onChange={setTab}/>
   {tab==='Summary'?<>
-   <DetailGrid items={[["Event type",d.event_type],["Occurrence time",<Stamp value={d.occurred_at}/>],["Received",<Stamp value={d.received_at}/>],["Asset",<Id value={d.asset_id}/>],["Collector",<Id value={d.collector_id}/>],["Sequence",d.sequence]]}/>
+   <DetailGrid items={[["Event type",d.event_type],["Occurrence time",<Stamp value={d.occurred_at}/>],["Received",<Stamp value={d.received_at}/>],["Receipt minus occurrence",Number.isFinite(Date.parse(d.received_at)-Date.parse(d.occurred_at)) ? ((Date.parse(d.received_at)-Date.parse(d.occurred_at))/1000).toFixed(3)+" s" : "Unknown"],["Asset",<Id value={d.asset_id}/>],["Collector",<Id value={d.collector_id}/>],["Sequence",d.sequence]]}/>
    {hasSubject&&<><h3>Source details</h3><StructuredView value={subject}/></>}
    {hasProvenance&&<><h3>Provenance</h3><StructuredView value={provenance}/></>}
    {!hasSubject&&!hasProvenance&&<Notice>No additional normalized source fields. Download Original bytes to inspect the preserved observation. Empty normalized fields do not mean that original evidence is missing.</Notice>}

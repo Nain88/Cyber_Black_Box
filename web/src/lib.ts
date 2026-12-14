@@ -22,12 +22,32 @@ export function parseJson(value: unknown, fallback: any = {}) { if (typeof value
 export function pretty(value: unknown) { return JSON.stringify(value, null, 2); }
 export function short(value: unknown, length = 12) { const s = String(value || '—'); return s.length > length ? s.slice(0,length) + '…' : s; }
 export function bytes(value: unknown): string { const n = Number(value); if (!Number.isFinite(n) || value == null) return 'Unknown'; if (n < 1024) return `${n} B`; const unit = Math.min(4,Math.floor(Math.log(n)/Math.log(1024))); return `${(n/1024**unit).toFixed(1)} ${['B','KiB','MiB','GiB','TiB'][unit]}`; }
-export function utc(value: unknown): string { if (!value) return 'Unknown'; const d = new Date(typeof value === 'number' ? value * 1000 : String(value)); return Number.isNaN(d.getTime()) ? 'Unknown' : d.toISOString().replace('T',' ').replace('.000','').replace('Z',' UTC'); }
+const pakistanClock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+export function pakistanTime(value: unknown): string {
+  if (value == null || value === '') return 'Unknown';
+  const d = value instanceof Date ? value : new Date(typeof value === 'number' ? value * 1000 : String(value));
+  if (!Number.isFinite(d.getTime())) return 'Unknown';
+  const ms = d.getUTCMilliseconds();
+  return pakistanClock.format(d) + (ms ? '.' + String(ms).padStart(3, '0') : '') + ' PKT';
+}
+
+export function pakistanInputValue(value: string): string {
+  const time = pakistanTime(value);
+  return time === 'Unknown' ? '' : time.slice(0, 16).replace(' ', 'T');
+}
+
+export function pakistanInputToUtc(value: string): string {
+  return value ? new Date(value + '+05:00').toISOString() : '';
+}
 export function routeQuery(path: string, values: Row) { const q = new URLSearchParams(); for (const [k,v] of Object.entries(values)) if (v !== '' && v != null) q.set(k,String(v)); return path + (q.size ? '?' + q.toString() : ''); }
 export function downloadJson(filename: string, data: unknown) { const url = URL.createObjectURL(new Blob([pretty(data)],{type:'application/json'})); const a = document.createElement('a'); a.href=url; a.download=filename; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); }
 
 export function caseLabel(c: Row): string {
-  return `${c.title} · ${utc(c.created_at)} · ID ${c.id} · v${c.version}`;
+  return `${c.title} · ${pakistanTime(c.created_at)} · ID ${c.id} · v${c.version}`;
 }
 
 export function statusTone(value: string): string {
