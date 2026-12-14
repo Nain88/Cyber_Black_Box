@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {Pause, Play, RefreshCw, ArrowRight, ShieldCheck, Radio, Bell, Activity} from 'lucide-react';
 import {useApp, useData, State, Panel, PageHead, Notice, Badge, Table, Stamp, Severity, sources, StructuredView} from './ui';
-import {type Row, parseJson, isOnline, routeQuery, asArray} from './lib';
+import {type Row, pakistanTime, parseJson, isOnline, routeQuery, asArray} from './lib';
 
 type VolumeBucket = {minute:string; windows:number; linux:number; other:number};
 const series = [
@@ -16,7 +16,7 @@ function LogVolume({buckets}: {buckets:VolumeBucket[]}) {
  const top = Math.max(4, Math.ceil(peak/4)*4);
  const x = (index:number)=>46+index*748/(buckets.length-1);
  const y = (count:number)=>158-count*132/top;
- const clock = (index:number)=>buckets[index].minute.slice(11,16);
+ const clock = (index:number)=>pakistanTime(buckets[index].minute).slice(11,16);
  return <div className="panel-content log-volume">
   <ul className="log-volume-key" aria-label="Totals in the displayed window">
    {series.map(({key,label})=><li key={key}><span className={'log-dot '+key}/>{label} <strong>{buckets.reduce((total,bucket)=>total+bucket[key],0).toLocaleString()}</strong></li>)}
@@ -28,7 +28,7 @@ function LogVolume({buckets}: {buckets:VolumeBucket[]}) {
    {[0, 7, 14, 21, 29].map(index=><text key={index} x={x(index)} y={180} textAnchor={index===0?'start':index===29?'end':'middle'}>{clock(index)}</text>)}
   </svg>
   <details><summary>View counts by minute</summary><Table rows={buckets} columns={[
-   {label:'Minute (UTC)',render:r=>r.minute.slice(11,16)},
+   {label:'Minute (PKT)',render:r=>pakistanTime(r.minute).slice(11,16)},
    ...series.map(({key,label})=>({label,key})),
   ]}/></details>
  </div>;
@@ -53,7 +53,7 @@ export function LiveMonitor(){
    <button className="stat-card" onClick={()=>go('alerts')}><div className="stat-top"><span>New alerts</span><span className={'stat-icon '+(open.length?'warn':'ok')}><Bell size={18}/></span></div><strong>{alerts.error?'—':open.length}</strong><div>Review indicators <ArrowRight size={14}/></div></button>
    <div className="stat-card"><div className="stat-top"><span>Observations in window</span><span className="stat-icon"><Activity size={18}/></span></div><strong>{events.data?recent.length:'—'}</strong><small>Latest <Stamp value={recent[0]?.received_at}/></small></div>
   </div>
-  <Panel title="Log volume" subtitle="Logs received per minute over the last 30 minutes (UTC). Windows includes Event Log and Firewall. The current minute is still accumulating." actions={<label>Source <select value={source} onChange={e=>setSource(e.target.value)}><option value="">All sources</option>{sources.map(s=><option key={s}>{s}</option>)}</select></label>}>
+  <Panel title="Log volume" subtitle="Logs received per minute over the last 30 minutes (PKT). Windows includes Event Log and Firewall. The current minute is still accumulating." actions={<label>Source <select value={source} onChange={e=>setSource(e.target.value)}><option value="">All sources</option>{sources.map(s=><option key={s}>{s}</option>)}</select></label>}>
    <State state={volume}>{volume.data&&<LogVolume buckets={volume.data.buckets}/>}</State>
   </Panel>
   {admin&&<Panel title="Evidence health" subtitle="Active issues clear automatically when current health recovers."><State state={health}>{health.data&&<>
