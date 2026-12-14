@@ -1,4 +1,4 @@
-param([switch]$Install, [string]$Data = 'data', [int]$Port = 8765)
+param([switch]$Install, [switch]$NoBrowser, [string]$Data = 'data', [int]$Port = 8765)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
@@ -42,26 +42,29 @@ print(json.loads(entry[0])['id'] if entry else '')
         $identity = $readIdentity | & $pythonExe - $localDb
         if ($LASTEXITCODE -eq 0 -and $running.deployment_id -eq $identity) {
             Write-Host "Cyber Black Box is already running. Opening $env:CBB_PUBLIC_URL"
-            Start-Process "$env:CBB_PUBLIC_URL/#overview"
+            if (-not $NoBrowser) { Start-Process "$env:CBB_PUBLIC_URL/#overview" }
             exit 0
         }
         throw "Port $Port is serving a different deployment. Check the data directory and port."
     }
 }
+$check = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Port)
+try { $check.Start() } finally { $check.Stop() }
 & (Join-Path $PSScriptRoot 'protect-windows-keys.ps1') -Data $Data
 & $pythonExe -m cbb.cli --data $Data init
 if ($LASTEXITCODE -ne 0) { throw 'Initialization failed.' }
 $bootstrapPath = Join-Path $Data 'keys\bootstrap.token'
 if (Test-Path -LiteralPath $bootstrapPath) {
-    Write-Host 'First-time setup token (paste into the setup screen):' -ForegroundColor Cyan
-    Get-Content -LiteralPath $bootstrapPath
+    Write-Host 'Use the setup token in the local keys directory.' -ForegroundColor Cyan
+    if (-not $NoBrowser) { Start-Process notepad.exe -ArgumentList ('"'+[IO.Path]::GetFullPath($bootstrapPath)+'"') }
 }
 Write-Host "Open http://127.0.0.1:$Port . Keep this window open; Ctrl+C stops the server."
 $sensorProcess=$null
 # Only the local default deployment has this explicitly provisioned collector.
 if ($Data -eq 'data' -and $Port -eq 8765 -and (Test-Path -LiteralPath 'sensor-agent-data\agent.json')) {
     $sensorConfig=Join-Path $projectRoot 'sensor-agent-data\agent.json'
-    $sensorStop=Join-Path (Split-Path $sensorConfig) ('stop-'+[guid]::NewGuid().ToString('N'))
+    $sensorStop=Join-Path (Split-Path $sensorConfig) 'collector.stop'
+    if (Test-Path $sensorStop) { Remove-Item -LiteralPath $sensorStop }
     $sensorProcess=Start-Process -FilePath $pythonExe -WindowStyle Hidden -WorkingDirectory $projectRoot -ArgumentList @('-m','cbb.agent','--config',('"'+$sensorConfig+'"'),'--stop-file',('"'+$sensorStop+'"'),'run') -PassThru
 }
 try {
@@ -69,12 +72,15 @@ try {
     if ($sensorProcess -and (Test-Path -LiteralPath $nativeConfig) -and -not (Test-Path -LiteralPath 'sensor-data\sensor.lock')) {
         $adapter=(Get-Content -Raw -LiteralPath $nativeConfig | ConvertFrom-Json).interface
         if ($adapter -match '^[A-Za-z0-9 ._-]{1,100}$') {
+            if (Test-Path 'sensor-data/capture.stop') { Remove-Item -LiteralPath 'sensor-data/capture.stop' }
             $captureScript=Join-Path $PSScriptRoot 'start-suricata-windows.ps1'
-            Start-Process powershell.exe -WindowStyle Hidden -WorkingDirectory $projectRoot -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$captureScript+'"'),'-InterfaceAlias',('"'+$adapter+'"'),'-Seconds','900')
-            Write-Host "Starting a bounded 15-minute Suricata capture on $adapter. Check Live monitor for health."
+            Start-Process powershell.exe -WindowStyle Hidden -WorkingDirectory $projectRoot -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$captureScript+'"'),'-InterfaceAlias',('"'+$adapter+'"'),'-Seconds','7500')
+            Write-Host "Starting a bounded 125-minute Suricata capture on $adapter. Check Live monitor for health."
         }
     }
-    & $pythonExe -m cbb.cli --data $Data serve --port $Port
+    $stopFile=Join-Path $Data 'backend.stop'
+    if (Test-Path $stopFile) { Remove-Item -LiteralPath $stopFile }
+    & $pythonExe -m cbb.cli --data $Data serve --port $Port --stop-file $stopFile
     $serverExit=$LASTEXITCODE
 } finally {
     if ($sensorProcess -and -not $sensorProcess.HasExited) {

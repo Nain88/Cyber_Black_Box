@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .env
+web/.env.*.local
 .env.virtual
 .env.cloud
 data/
@@ -26,3 +27,4 @@ sensor-data/
 sensor-agent-data/
 
 .pnpm-store/
+/watch/

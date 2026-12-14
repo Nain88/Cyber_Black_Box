@@ -14,6 +14,18 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def publish_status(tmp, manifest):
+    # Windows readers can deny replacement briefly while opening the old file.
+    for attempt in range(8):
+        try:
+            os.replace(tmp, manifest)
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(min(.025 * 2**attempt, .4))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--device', required=True)
@@ -23,7 +35,7 @@ def main():
     p.add_argument('--continuous', action='store_true')
     args = p.parse_args()
     if not 30 <= args.seconds <= 86400 or not 16 <= args.max_mib <= 4096:
-        p.error('Select 30–86400 seconds and 16–4096 MiB')
+        p.error('Select 30â€“86400 seconds and 16â€“4096 MiB')
     root = Path(__file__).resolve().parents[2]
     output = root / 'sensor-data'
     output.mkdir(exist_ok=True)
@@ -39,7 +51,7 @@ def main():
         info['updated_at'] = timestamp()
         tmp = manifest.with_suffix('.tmp')
         tmp.write_text(json.dumps(info,indent=2),encoding='utf-8')
-        os.replace(tmp,manifest)
+        publish_status(tmp, manifest)
     child = None
     try:
         save()
@@ -67,6 +79,8 @@ def main():
             while child.poll() is None:
                 size=sum(path.stat().st_size for path in output.iterdir() if path.is_file())
                 info.update(output_bytes=size);save()
+                if (output / 'capture.stop').exists():
+                    info['reason']='OPERATOR_STOP';break
                 if size>=args.max_mib*1024**2:
                     info['reason']='DISK_BUDGET_REACHED';break
                 if not args.continuous and time.monotonic()-started>=args.seconds:

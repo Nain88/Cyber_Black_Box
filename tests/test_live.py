@@ -110,3 +110,21 @@ def test_report_lane_skips_older_ai_job(service, monkeypatch):
     with service.db.read() as c:
         assert row(c, select(D.jobs).where(D.jobs.c.id == report))["state"] == "COMPLETE"
         assert row(c, select(D.jobs).where(D.jobs.c.id == ai))["state"] == "QUEUED"
+
+def test_suricata_status_retries_busy_windows_reader(tmp_path, monkeypatch):
+    from deploy.suricata import windows_sensor
+    original = windows_sensor.os.replace
+    attempts = []
+    def busy_once(src, dest):
+        attempts.append(src)
+        if len(attempts) == 1:
+            raise PermissionError("temporary sharing violation")
+        original(src, dest)
+    tmp = tmp_path / "status.tmp"
+    manifest = tmp_path / "status.json"
+    tmp.write_text("new")
+    manifest.write_text("old")
+    monkeypatch.setattr(windows_sensor.os, "replace", busy_once)
+    windows_sensor.publish_status(tmp, manifest)
+    assert len(attempts) == 2
+    assert manifest.read_text() == "new"

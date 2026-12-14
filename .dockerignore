@@ -23,3 +23,5 @@ web/dist
 sensor-data
 sensor-agent-data
 .env.*
+**/.env.*.local
+watch

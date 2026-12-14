@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+export const labPageUrl = import.meta.env.VITE_CBB_LAB_PAGE_URL || '#lab';
 export type Row = Record<string, any>;
 let csrf = '';
 export function setCsrf(value: string) { csrf = value; }
@@ -22,7 +24,20 @@ export function parseJson(value: unknown, fallback: any = {}) { if (typeof value
 export function pretty(value: unknown) { return JSON.stringify(value, null, 2); }
 export function short(value: unknown, length = 12) { const s = String(value || '—'); return s.length > length ? s.slice(0,length) + '…' : s; }
 export function bytes(value: unknown): string { const n = Number(value); if (!Number.isFinite(n) || value == null) return 'Unknown'; if (n < 1024) return `${n} B`; const unit = Math.min(4,Math.floor(Math.log(n)/Math.log(1024))); return `${(n/1024**unit).toFixed(1)} ${['B','KiB','MiB','GiB','TiB'][unit]}`; }
-export function utc(value: unknown): string { if (!value) return 'Unknown'; const d = new Date(typeof value === 'number' ? value * 1000 : String(value)); return Number.isNaN(d.getTime()) ? 'Unknown' : d.toISOString().replace('T',' ').replace('.000','').replace('Z',' UTC'); }
+// Presentation uses Pakistan Standard Time. API values and signed bytes stay in UTC.
+export function pakistanInput(value: string): string {
+  return value ? utc(value).slice(0,16).replace(' ', 'T') : '';
+}
+export function toUtcIso(value: string): string {
+  return value ? new Date(value + '+05:00').toISOString() : '';
+}
+export function utc(value: unknown): string {
+  if (value == null || value === '') return 'Unknown';
+  const instant = new Date(typeof value === 'number' ? value * 1000 : String(value));
+  if (!Number.isFinite(instant.getTime())) return 'Unknown';
+  const pakistan = new Date(instant.getTime() + 5 * 3600000);
+  return pakistan.toISOString().replace('T',' ').replace('.000','').replace('Z',' UTC+05:00');
+}
 export function routeQuery(path: string, values: Row) { const q = new URLSearchParams(); for (const [k,v] of Object.entries(values)) if (v !== '' && v != null) q.set(k,String(v)); return path + (q.size ? '?' + q.toString() : ''); }
 export function downloadJson(filename: string, data: unknown) { const url = URL.createObjectURL(new Blob([pretty(data)],{type:'application/json'})); const a = document.createElement('a'); a.href=url; a.download=filename; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); }
 

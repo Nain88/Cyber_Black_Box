@@ -1,6 +1,11 @@
 import {describe,it,expect,vi,afterEach} from 'vitest';
-import {api,bytes,utc,routeQuery,parseJson,caseLabel,statusTone,severityLabel,pick,asArray,isOnline} from './lib';
+import {pakistanInput,toUtcIso,api,bytes,utc,routeQuery,parseJson,caseLabel,statusTone,severityLabel,pick,asArray,isOnline} from './lib';
 describe('evidence display helpers',()=>{
+ it('round trips a Pakistan midnight boundary without changing the instant',()=>{
+   expect(pakistanInput('2026-12-14T19:05:00Z')).toBe('2026-12-15T00:05');
+   expect(toUtcIso('2026-12-15T00:05')).toBe('2026-12-14T19:05:00.000Z');
+   expect(utc('2026-12-15T00:05:00+05:00')).toBe('2026-12-15 00:05:00 UTC+05:00');
+ });
  it('distinguishes cases with the same title and version',()=>{const first={id:'case-one',title:'Failed login',version:7,created_at:'2026-11-14T10:00:00Z'};const second={...first,id:'case-two'};expect(caseLabel(first)).not.toBe(caseLabel(second));expect(caseLabel(first)).toContain('case-one');expect(caseLabel(first)).toContain('UTC');});
  it('does not confuse missing values with zero measurements',()=>{expect(bytes(null)).toBe('Unknown');expect(bytes(0)).toBe('0 B');expect(utc(null)).toBe('Unknown');expect(utc('invalid')).toBe('Unknown');});
  it('retains timezone information and safe filter encoding',()=>{expect(utc('2026-10-29T00:00:00Z')).toContain('UTC');expect(routeQuery('/evidence',{q:'a&b',source:''})).toBe('/evidence?q=a%26b');});

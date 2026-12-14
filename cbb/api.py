@@ -370,7 +370,7 @@ def create_app(settings=None):
             for r in result:
                 r["sources"] = sources.get(r["id"], [])
                 r.pop("token_hash",None);r["health"]=loads(r["health"],{});r["configuration"]=loads(r["configuration"],{})
-                r["online"]=bool(r["last_heartbeat"] and time.time()-datetime.fromisoformat(r["last_heartbeat"].replace("Z","+00:00")).timestamp()<90)
+                r["online"]=bool(r["state"]=="ACTIVE" and r["last_heartbeat"] and 0<=time.time()-datetime.fromisoformat(r["last_heartbeat"].replace("Z","+00:00")).timestamp()<90)
             return result
 
     @app.post("/api/v1/collectors/{collector_id}/revoke")
@@ -417,6 +417,19 @@ def create_app(settings=None):
         rate("ingest:"+col["id"],120)
         if len(canon(body))>service.settings.max_batch_bytes:raise DomainError("TOO_LARGE","Batch exceeds 1 MiB",413)
         return {"batch_id":body.get("batch_id"),"items":service.accept(col,body.get("events",[]))}
+
+    @app.post("/api/v1/receipts/status")
+    def receipt_status(body: dict, col=Depends(collector)):
+        ids = body.get("ids")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 100 or any(
+            not isinstance(key, str) or not 1 <= len(key) <= 64 for key in ids
+        ):
+            raise DomainError("INVALID_RECEIPTS", "Supply up to 100 receipt IDs", 422)
+        table = D.receipts.c
+        with service.db.read() as c:
+            items = rows(c, select(table.id, table.state, table.error).where(
+                table.collector_id == col["id"], table.id.in_(ids)))
+        return {"items": items}
 
     @app.get("/api/v1/receipts/{receipt_id}")
     def receipt(receipt_id:str,col=Depends(collector)):

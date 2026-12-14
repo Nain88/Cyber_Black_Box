@@ -113,11 +113,15 @@ def select_windows(service, start, end, asset_id=None, snapshot=None):
             422,
         )
 
+    return group_windows(items, "received_at"), snapshot
+
+
+def group_windows(items, clock):
     grouped = {}
 
     for item in items:
         envelope = loads(item["envelope"])
-        timestamp = time_number(item["received_at"])
+        timestamp = time_number(item[clock])
 
         bucket = (
             int(timestamp // WINDOW_SECONDS)
@@ -181,7 +185,36 @@ def select_windows(service, start, end, asset_id=None, snapshot=None):
 
         result.append(window)
 
-    return result, snapshot
+    return result
+
+
+def fit_windows(training, holdout):
+    training_data = np.log1p(
+        np.array(
+            [window["counts"] for window in training],
+            dtype=float,
+        )
+    )
+
+    holdout_data = np.log1p(
+        np.array(
+            [window["counts"] for window in holdout],
+            dtype=float,
+        )
+    )
+
+    model = IsolationForest(
+        n_estimators=100,
+        max_samples=min(256, len(training)),
+        contamination=0.05,
+        random_state=42,
+        n_jobs=1,
+    )
+
+    model.fit(training_data)
+
+    predictions = model.predict(holdout_data)
+    return model, predictions
 
 
 def train(service, payload):
@@ -274,31 +307,7 @@ def train(service, payload):
             "manifest": loads(existing["manifest"]),
         }
 
-    training_data = np.log1p(
-        np.array(
-            [window["counts"] for window in training],
-            dtype=float,
-        )
-    )
-
-    holdout_data = np.log1p(
-        np.array(
-            [window["counts"] for window in holdout],
-            dtype=float,
-        )
-    )
-
-    model = IsolationForest(
-        n_estimators=100,
-        max_samples=min(256, len(training_data)),
-        contamination=0.05,
-        random_state=42,
-        n_jobs=1,
-    )
-
-    model.fit(training_data)
-
-    predictions = model.predict(holdout_data)
+    model, predictions = fit_windows(training, holdout)
     false_positives = int(np.sum(predictions == -1))
 
     buffer = io.BytesIO()
@@ -357,7 +366,7 @@ def train(service, payload):
             "n_estimators": 100,
             "contamination": 0.05,
             "random_state": 42,
-            "max_samples": min(256, len(training_data)),
+            "max_samples": min(256, len(training)),
         },
         "evaluation": {
             "benign_holdout_false_positives": false_positives,

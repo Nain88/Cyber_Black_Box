@@ -1,6 +1,7 @@
 param([string]$InterfaceAlias,[ValidateRange(30,86400)][int]$Seconds=900,[ValidateRange(16,4096)][int]$MaxMiB=256,[switch]$Continuous)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
+$env:Path = "$env:SystemRoot\System32\Npcap;$env:Path"
 $adapters=@(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' })
 if ($InterfaceAlias) {$adapters=@($adapters | Where-Object Name -eq $InterfaceAlias)}
 if ($adapters.Count -ne 1) {throw 'Specify one active physical adapter using -InterfaceAlias, for example Wi-Fi. List available adapters with Get-NetAdapter.'}
