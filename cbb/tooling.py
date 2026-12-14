@@ -6,12 +6,12 @@ import tempfile
 from pathlib import Path
 from .service import DomainError
 
-def bounded_process(command,timeout):
+def bounded_process(command,timeout, *, env=None):
     # Vendor clients can launch a persistent service that inherits stdout.
     # A pipe-based communicate() can then wait forever even after the client
     # exits. A temporary file lets us wait only for this specific child.
     with tempfile.TemporaryFile() as output:
-        process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=output,stderr=output,shell=False,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=output,stderr=output,env=env,shell=False,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         try:process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             process.kill();process.wait(timeout=5);raise
@@ -45,6 +45,12 @@ def tool_probe(name, argument="--version"):
         candidate=str(Path(os.environ['ProgramFiles'])/'Suricata/suricata.exe')
     try:
         if not candidate or not Path(candidate).is_file():return {"state":"NOT_INSTALLED","version":None}
-        code,output=bounded_process([candidate,argument],8)
+        if name == 'suricata' and os.name == 'nt':
+            env = os.environ.copy()
+            npcap = Path(os.environ['SystemRoot']) / 'System32' / 'Npcap'
+            env['PATH'] = str(npcap) + os.pathsep + env.get('PATH', '')
+            code,output=bounded_process([candidate,argument],8,env=env)
+        else:
+            code,output=bounded_process([candidate,argument],8)
         return {"state":"AVAILABLE" if code==0 else "ERROR","version":output[:300],"path":candidate}
     except (OSError,subprocess.TimeoutExpired):return {"state":"ERROR","version":None}

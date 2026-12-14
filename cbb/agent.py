@@ -233,10 +233,19 @@ class Agent:
                         self.spool.db.execute("UPDATE events SET state='BLOCKED',error=? WHERE id=?", (dumps(item)[:2000], identity))
         with self.spool.lock:
             pending = [dict(r) for r in self.spool.db.execute("SELECT id,receipt FROM events WHERE state IN ('STAGED','QUARANTINED') ORDER BY id LIMIT 50")]
+        statuses = {}
+        if len(pending) > 1:
+            ids = [item["receipt"] for item in pending]
+            response = self.client.post("/api/v1/receipts/status", json={"ids": ids})
+            if response.status_code not in (404, 405):
+                response.raise_for_status()
+                statuses = {entry["id"]: entry for entry in response.json()["items"]}
         for item in pending:
-            response = self.client.get("/api/v1/receipts/" + item["receipt"])
-            response.raise_for_status()
-            receipt = response.json()
+            receipt = statuses.get(item["receipt"])
+            if receipt is None:
+                response = self.client.get("/api/v1/receipts/" + item["receipt"])
+                response.raise_for_status()
+                receipt = response.json()
             with self.spool.lock, self.spool.db:
                 if receipt["state"] == "SEALED":
                     self.spool.db.execute("DELETE FROM events WHERE id=?", (item["id"],))
@@ -601,7 +610,7 @@ class Agent:
                 self.flush()
                 backlog=self.spool.status()
                 if backlog['queued']<100 and backlog['awaiting_seal']<100:break
-        operations = [("heartbeat", self.heartbeat), ("transport", deliver), ("windows", self.windows_events), ("journal", self.linux_journal)]
+        operations = [("heartbeat", self.heartbeat), ("windows", self.windows_events), ("journal", self.linux_journal)]
         from .firewall import tail_firewall
         for path in self.config.get('firewall_files', []):
             operations.append(('firewall:' + path, lambda p=path: tail_firewall(self, p)))
@@ -614,6 +623,7 @@ class Agent:
         while not self.changed.empty():
             path = self.changed.get_nowait()
             operations.append(("fim.event", lambda p=path: self.inspect_file(p)))
+        operations.append(("transport", deliver))
         operations.append(("acquisition", self.poll_acquisition))
         for name, operation in operations:
             try:

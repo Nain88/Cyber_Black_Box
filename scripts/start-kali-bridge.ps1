@@ -13,10 +13,10 @@ try {
  $connection = $connectionJson | ConvertFrom-Json
 } finally { Pop-Location }
 $destination = $connection.username + '@' + $connection.host
-Write-Host 'Kali log connection: guest localhost:18765 -> Windows localhost:8765.'
+Write-Host 'Kali log connection: guest localhost:18767 -> Windows localhost:8765.'
 Write-Host 'Start Cloud Box and the Kali VM first. Keep this terminal open. Ctrl+C stops the connection.'
 do {
- & ssh -N -i $key -p $connection.port -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known" -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 127.0.0.1:18765:127.0.0.1:8765 $destination
+ & ssh -N -i $key -p $connection.port -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known" -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 127.0.0.1:18767:127.0.0.1:8765 $destination
  $result=$LASTEXITCODE
  if($Once){exit $result}
  Write-Host "Connection ended (code $result). Retrying in 10 seconds; check Kali and avoid running duplicate bridge windows."

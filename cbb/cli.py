@@ -44,12 +44,12 @@ def seed_demo(service):
     password=secrets.token_urlsafe(18);actor=uid();case_id=uid();token=secrets.token_urlsafe(32)
     with service.db.tx() as c:
         c.execute(D.users.insert().values(id=actor,username="demo-admin",password_hash=PasswordHasher().hash(password),role="admin",active=True,created_at=now()))
-        c.execute(D.cases.insert().values(id=case_id,title="DEMO · Controlled endpoint investigation",description="Synthetic training observations; no real endpoint was accessed.",owner_id=actor,status="INVESTIGATING",severity=3,version=1,hold=True,created_at=now(),updated_at=now()))
+        c.execute(D.cases.insert().values(id=case_id,title="DEMO Â· Controlled endpoint investigation",description="Synthetic training observations; no real endpoint was accessed.",owner_id=actor,status="INVESTIGATING",severity=3,version=1,hold=True,created_at=now(),updated_at=now()))
         c.execute(D.enrollments.insert().values(id=uid(),token_hash=sha(token.encode()),name="DEMO workstation",os="fixture",expires=time.time()+600,used=False))
     credentials=service.enroll(token)
     with service.db.read() as c:collector=row(c,select(D.collectors).where(D.collectors.c.id==credentials["collector_id"]))
     stamp=now();items=[]
-    observations=[("process.create",{"process":"demo-editor.exe","process_guid":"DEMO-1","severity":1,"summary":"DEMO · Editor process observed"}),("file.create",{"path":"demo/notes.txt","process_guid":"DEMO-1","severity":2,"summary":"DEMO · File creation observed"}),("network.connect",{"dst_ip":"192.0.2.10","process_guid":"DEMO-1","severity":2,"summary":"DEMO · Documentation address connection"}),("auth.failure",{"user":"demo-user","severity":3,"summary":"DEMO · Failed authentication fixture"}),("yara.match",{"path":"demo/benign-marker.txt","severity":3,"summary":"DEMO · Benign test marker matched a test rule"}),("log.clear",{"severity":4,"summary":"DEMO · Simulated log-clear observation"})]
+    observations=[("process.create",{"process":"demo-editor.exe","process_guid":"DEMO-1","severity":1,"summary":"DEMO Â· Editor process observed"}),("file.create",{"path":"demo/notes.txt","process_guid":"DEMO-1","severity":2,"summary":"DEMO Â· File creation observed"}),("network.connect",{"dst_ip":"192.0.2.10","process_guid":"DEMO-1","severity":2,"summary":"DEMO Â· Documentation address connection"}),("auth.failure",{"user":"demo-user","severity":3,"summary":"DEMO Â· Failed authentication fixture"}),("yara.match",{"path":"demo/benign-marker.txt","severity":3,"summary":"DEMO Â· Benign test marker matched a test rule"}),("log.clear",{"severity":4,"summary":"DEMO Â· Simulated log-clear observation"})]
     for n,(etype,body) in enumerate(observations,1):
         raw=canon(body);items.append({"boot_id":"demo-fixture-v1","source_seq":str(n),"source_type":"lab.fixture","event_type":etype,"collected_at":stamp,"original_timestamp":stamp,"raw_base64":base64.b64encode(raw).decode(),"raw_sha256":sha(raw)})
     accepted=service.accept(collector,items);service.seal_pending()
@@ -67,6 +67,7 @@ def main(argv=None):
     p.add_argument("--data",type=Path,help="Persistent data directory (default CBB_DATA or ./data)")
     s=p.add_subparsers(dest="command",required=True)
     serve=s.add_parser("serve",help="Start API, web interface and background worker")
+    serve.add_argument("--stop-file", type=Path)
     serve.add_argument("--host",default="127.0.0.1");serve.add_argument("--port",type=int,default=8765)
     s.add_parser("init",help="Initialize an empty installation and show setup token path")
     s.add_parser("demo",help="Initialize synthetic demo in an EMPTY data directory")
@@ -127,9 +128,20 @@ def main(argv=None):
                 app=create_app(settings)
                 token_file=settings.data/"keys"/"bootstrap.token"
                 if token_file.exists():
-                    banner="="*64
-                    for line in (banner,"FIRST-TIME SETUP TOKEN (paste into the setup screen):",token_file.read_text().strip(),banner):print(line,flush=True)
-                uvicorn.run(app,host=a.host,port=a.port,proxy_headers=False)
+                    print("First-time setup required. Open the local bootstrap token file.",flush=True)
+                if a.stop_file:
+                    import asyncio
+                    async def managed_server():
+                        server = uvicorn.Server(uvicorn.Config(app,host=a.host,port=a.port,proxy_headers=False))
+                        task = asyncio.create_task(server.serve())
+                        while not task.done():
+                            if a.stop_file.exists():
+                                server.should_exit = True
+                            await asyncio.sleep(.25)
+                        await task
+                    asyncio.run(managed_server())
+                else:
+                    uvicorn.run(app,host=a.host,port=a.port,proxy_headers=False)
             return 0
         if a.command=="restore":
             if settings.data.exists() and any(settings.data.iterdir()):raise ValueError("Restore requires an empty target directory")

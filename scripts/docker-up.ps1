@@ -22,7 +22,7 @@ if (-not (Test-Path -LiteralPath '.env')) {
         "POSTGRES_PASSWORD=$(New-Secret)",
         "CBB_SIGNER_TOKEN=$(New-Secret)",
         "CBB_LAB_SENDER_TOKEN=$(New-Secret)",
-        "CBB_PORT=8765"
+        "CBB_PORT=8766"
     ) | Set-Content -LiteralPath '.env' -Encoding ascii
     Write-Host 'Created .env with new random secrets.'
 }
@@ -46,10 +46,10 @@ docker compose ps
 $token = docker compose exec -T app sh -c 'cat /data/keys/bootstrap.token 2>/dev/null'
 Write-Host ''
 Write-Host "Cyber Black Box console: http://localhost:$port" -ForegroundColor Cyan
+Start-Process "http://localhost:$port/#lab"
 if ($token) {
-    Write-Host 'First-time setup token (paste into the setup screen):' -ForegroundColor Cyan
-    Write-Host $token
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    [void][Microsoft.VisualBasic.Interaction]::InputBox('Copy this one-time token into the setup screen.', 'Cyber Black Box - Docker setup', $token)
 } else {
-    Write-Host 'Setup already completed. Sign in with your administrator account.'
+    Write-Host 'Sign in with your Docker deployment account.'
 }
-Start-Process "http://localhost:$port"

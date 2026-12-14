@@ -203,3 +203,11 @@ def test_model_requires_review_and_sufficient_data(feature_app):
         train(service, {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"})
     with pytest.raises(DomainError, match="At least 30"):
         train(service, {"confirm_benign": True, "start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"})
+
+def test_batched_receipts_require_collector_and_bound_input(feature_app):
+    app, _, client, _, enrollment = feature_app
+    path = "/api/v1/receipts/status"
+    assert client.post(path, json={"ids":["missing"]}).status_code == 401
+    agent = agent_client(app, enrollment)
+    assert agent.post(path, json={"ids":["missing"]}).json() == {"items":[]}
+    assert agent.post(path, json={"ids":["x"]*101}).status_code == 422

@@ -1,4 +1,4 @@
-import json, os, re, socket, subprocess, sys, tempfile, time
+import json, os, re, socket, subprocess, sys, tempfile, time, shutil
 from pathlib import Path
 import httpx
 root=Path(__file__).resolve().parents[1]
@@ -48,6 +48,11 @@ with tempfile.TemporaryDirectory(prefix='cbb-acceptance-') as tmp:
     package=client.get('/api/v1/exports/'+job['result']['export_id']+'/download');package.raise_for_status()
     path=Path(tmp)/'case.zip';path.write_bytes(package.content)
     verified=verify_package(path,public_key);assert verified['status']=='VALID',verified
+    if '--save-demo' in sys.argv:
+     output_dir=root/'work'/time.strftime('synthetic-report-%Y%m%d-%H%M%S')
+     output_dir.mkdir()
+     shutil.copyfile(path,output_dir/'synthetic-case.zip')
+     (output_dir/'trusted-public-key.txt').write_text(public_key,encoding='ascii')
   finally:
    process.terminate();process.wait(timeout=15)
  backup=Path(tmp)/'backup';restored=Path(tmp)/'restored'
