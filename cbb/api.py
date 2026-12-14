@@ -355,7 +355,8 @@ def create_app(settings=None):
         with service.db.read() as c:
             scope = service.scope_evidence(u)
             source_query = select(D.evidence.c.collector_id, D.evidence.c.source_type,
-                                  func.max(D.evidence.c.received_at).label("last_received"))
+                                  func.max(D.evidence.c.received_at).label("last_received"),
+                                  func.max(D.evidence.c.occurred_at).label("latest_occurrence"))
             if scope is not None:
                 source_query = source_query.where(scope)
             sources = {}
@@ -448,7 +449,27 @@ def create_app(settings=None):
             if end:query=query.where(D.evidence.c.received_at<=end)
             result=rows(c,query.order_by(D.evidence.c.sequence).limit(limit+1));more=len(result)>limit;result=result[:limit]
             service.audit(c,u["id"],"EVIDENCE_SEARCH","query",details={"q":q[:200],"snapshot":str(snapshot),"returned_ids":[r["id"] for r in result]})
-            return {"items":result,"snapshot":snapshot,"next_cursor":result[-1]["sequence"] if more else None}
+            response = {"items":result,"snapshot":snapshot,"next_cursor":result[-1]["sequence"] if more else None}
+            if u["role"] == "admin":
+                health_query = select(D.collectors.c.health)
+                if asset:
+                    health_query = health_query.where(D.collectors.c.asset_id == asset)
+                pending = 0
+                for (encoded_health,) in c.execute(health_query):
+                    spool = loads(encoded_health, {}).get("spool")
+                    if not isinstance(spool, dict):
+                        continue
+                    counts = spool.get("pending_by_source")
+                    if source and isinstance(counts, dict):
+                        record = counts.get(source)
+                        values = [record.get("count")] if isinstance(record, dict) else []
+                    elif not source:
+                        values = [spool.get(key) for key in ("queued","awaiting_seal","blocked","quarantined")]
+                    else:
+                        continue
+                    pending += sum(v for v in values if type(v) is int and v > 0)
+                response["reported_pending"] = pending
+            return response
 
     @app.get("/api/v1/evidence/{eid}")
     def detail(eid:str,u=Depends(user)):
