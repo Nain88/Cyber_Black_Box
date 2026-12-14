@@ -143,6 +143,29 @@ def test_agent_resubmits_identical_event_after_missing_receipt(tmp_path):
         agent.close()
 
 
+def test_pending_receipts_make_progress_past_unresolved_rows(tmp_path):
+    def transport(request):
+        state = "SEALED" if request.url.path.endswith("/51") else "STAGED"
+        return httpx.Response(200, json={"state": state})
+
+    client = httpx.Client(base_url="http://127.0.0.1", transport=httpx.MockTransport(transport))
+    agent = Agent(config_for(tmp_path), client=client)
+    try:
+        for i in range(52):
+            agent.spool.enqueue(str(i).encode(), "linux.journal", "journal.entry")
+        with agent.spool.db:
+            agent.spool.db.execute("UPDATE events SET state='STAGED', receipt=CAST(id AS TEXT)")
+            agent.spool.db.execute("UPDATE events SET state='QUARANTINED' WHERE id=52")
+        agent.flush()
+        agent.flush()
+        status = agent.spool.status()
+        assert status["awaiting_seal"] == 50
+        assert status["quarantined"] == 1
+        assert status["pending_by_source"]["linux.journal"]["count"] == 51
+    finally:
+        agent.close()
+
+
 def test_agent_rejects_remote_http_and_untrusted_config(tmp_path):
     with pytest.raises(ValueError):
         secure_client({"server": "http://example.com", "token": "t"})
