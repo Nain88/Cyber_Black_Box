@@ -70,6 +70,7 @@ class Spool:
         """)
         self.db.execute("""CREATE INDEX IF NOT EXISTS queue_source_age
             ON events(state,json_extract(body,'$.source_type'),created_at)""")
+        self.db.execute("CREATE INDEX IF NOT EXISTS receipt_poll_order ON events(state,id)")
         self.db.commit()
         boot_signature = sha(str(int(psutil.boot_time())).encode())[:32]
         self.boot_id = self.get("boot_signature")
@@ -121,12 +122,37 @@ class Spool:
 
     def status(self):
         with self.lock:
-            oldest = dict(self.db.execute("""SELECT json_extract(body,'$.source_type'),MIN(created_at)
-                FROM events WHERE state='QUEUED' GROUP BY json_extract(body,'$.source_type')"""))
-            counts = dict(self.db.execute("SELECT state,COUNT(*) FROM events GROUP BY state").fetchall())
+            pending, oldest, counts = {}, {}, {}
+            for state, source, count, first in self.db.execute("""
+                SELECT state,json_extract(body,'$.source_type'),COUNT(*),MIN(created_at)
+                FROM events GROUP BY state,json_extract(body,'$.source_type')"""):
+                counts[state] = counts.get(state, 0) + count
+                entry = pending.setdefault(source, {"count": 0, "oldest_enqueued": first})
+                entry["count"] += count
+                entry["oldest_enqueued"] = min(first, entry["oldest_enqueued"])
+                if state == "QUEUED":
+                    oldest[source] = first
             used = self.db.execute("SELECT bytes FROM spool_usage WHERE id=1").fetchone()[0]
         allocated = sum(path.stat().st_size for path in self.root.glob("spool.sqlite3*") if path.exists())
-        return {"oldest_queued_by_source": oldest, "last_delivery_errors": self.get("last_delivery_errors", {}), "allocated_bytes": allocated, "queued": counts.get("QUEUED", 0), "awaiting_seal": counts.get("STAGED", 0), "quarantined": counts.get("QUARANTINED", 0), "blocked": counts.get("BLOCKED", 0), "bytes": used, "max_bytes": self.max_bytes}
+        return {"pending_by_source": pending, "oldest_queued_by_source": oldest, "last_delivery_errors": self.get("last_delivery_errors", {}), "allocated_bytes": allocated, "queued": counts.get("QUEUED", 0), "awaiting_seal": counts.get("STAGED", 0), "quarantined": counts.get("QUARANTINED", 0), "blocked": counts.get("BLOCKED", 0), "bytes": used, "max_bytes": self.max_bytes}
+
+    def receipt_page(self, state, limit):
+        key = "receipt_poll_" + state
+        with self.lock:
+            after = self.get(key, 0)
+            query = """SELECT id,receipt,json_extract(body,'$.source_type') AS source
+                       FROM events WHERE state=? AND id>? AND id<=? ORDER BY id LIMIT ?"""
+            # Freeze the end of each pass so continuous new arrivals cannot starve retries.
+            end = self.get(key + "_end", 0)
+            if after >= end:
+                after = 0
+                end = self.db.execute("SELECT COALESCE(MAX(id),0) FROM events WHERE state=?", (state,)).fetchone()[0]
+                if not end:
+                    return []
+                self.set(key + "_end", end)
+            page = [dict(r) for r in self.db.execute(query, (state, after, end, limit))]
+            self.set(key, page[-1]["id"] if len(page) == limit else end)
+            return page
 
     def close(self):
         self.db.close()
@@ -182,10 +208,25 @@ class Agent:
             self.spool.db.execute("UPDATE acquisitions SET state='INTERRUPTED',error='Agent restarted; acquisition must be reviewed, not replayed',updated_at=? WHERE state='RUNNING'", (now(),))
         self.start_watchdog()
 
+    def clock_sync(self):
+        if not sys.platform.startswith("linux"):
+            return "Unknown"
+        if time.monotonic() >= getattr(self, "_clock_next_check", 0):
+            self._clock_next_check = time.monotonic() + 60
+            self._clock_status = "Unknown"
+            try:
+                result = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                                        capture_output=True, text=True, timeout=2)
+                if result.returncode == 0:
+                    self._clock_status = {"yes": "Synchronized", "no": "Unsynchronized"}.get(result.stdout.strip(), "Unknown")
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return self._clock_status
+
     def health(self):
         from .sensor_health import input_health
         memory = self.memory_available()
-        return {"version": "0.1.0", "platform": sys.platform, "time": now(), "config_version": self.config_version, "spool": self.spool.status(), "errors": self.errors, "capabilities": {"windows_events": os.name == "nt" and bool(self.config.get("enable_events")), "linux_journal": sys.platform.startswith("linux") and bool(self.config.get("enable_events")), "fim": bool(self.local_roots), "yara": bool(self.rules), "memory_capture": memory, "acquisitions": bool(self.config.get("enable_acquisitions", False))}, "disk_free": shutil.disk_usage(self.root).free, "firewall_inputs": input_health(self.config.get("firewall_files", [])), "network_inputs": input_health(self.config.get("eve_files", [])), "zeek_inputs": input_health(self.config.get("zeek_files", []))}
+        return {"version": "0.1.0", "platform": sys.platform, "time": now(), "config_version": self.config_version, "spool": self.spool.status(), "clock_sync": self.clock_sync(), "journal_start_epoch": self.spool.get("journal_start_epoch"), "errors": self.errors, "capabilities": {"windows_events": os.name == "nt" and bool(self.config.get("enable_events")), "linux_journal": sys.platform.startswith("linux") and bool(self.config.get("enable_events")), "fim": bool(self.local_roots), "yara": bool(self.rules), "memory_capture": memory, "acquisitions": bool(self.config.get("enable_acquisitions", False))}, "disk_free": shutil.disk_usage(self.root).free, "firewall_inputs": input_health(self.config.get("firewall_files", [])), "network_inputs": input_health(self.config.get("eve_files", [])), "zeek_inputs": input_health(self.config.get("zeek_files", []))}
 
     def heartbeat(self):
         response = self.client.post("/api/v1/collectors/heartbeat", json=self.health())
@@ -248,8 +289,8 @@ class Agent:
                             self.spool.db.execute("UPDATE events SET state=?,receipt=?,evidence=? WHERE id=?", (state, item["receipt_id"], item["evidence_id"], identity))
                     else:
                         self.spool.db.execute("UPDATE events SET state='BLOCKED',error=? WHERE id=?", (dumps(item)[:2000], identity))
-        with self.spool.lock:
-            pending = [dict(r) for r in self.spool.db.execute("SELECT id,receipt,json_extract(body,'$.source_type') AS source FROM events WHERE state IN ('STAGED','QUARANTINED') ORDER BY id LIMIT 50")]
+        pending = self.spool.receipt_page("STAGED", 50)
+        pending.extend(self.spool.receipt_page("QUARANTINED", 5))
         for item in pending:
             try:
                 response = self.delivery_request([item["source"]], "GET", "/api/v1/receipts/" + item["receipt"])
@@ -443,7 +484,14 @@ ConvertTo-Json -InputObject @{ reset_from = $resetFrom; events = $out } -Compres
         if cursor.get("cursor"):
             args.extend(["--after-cursor", cursor["cursor"]])
         else:
-            args.extend(["--since", "-5min"])
+            since = self.spool.get("journal_start_epoch")
+            if since is None:
+                minutes = self.config.get("journal_initial_minutes", 5)
+                if type(minutes) is not int or not 1 <= minutes <= 10080:
+                    raise ValueError("journal_initial_minutes must be between 1 and 10080")
+                since = int(time.time()) - minutes * 60
+                self.spool.set("journal_start_epoch", since)
+            args.extend(["--since", "@" + str(since)])
         process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         reader = selectors.DefaultSelector()
         reader.register(process.stdout, selectors.EVENT_READ)
@@ -718,6 +766,7 @@ def main():
     enrollment.add_argument("--name", default=os.environ.get("COMPUTERNAME", "Collector"))
     enrollment.add_argument("--allow-path", action="append", default=[])
     enrollment.add_argument("--enable-events", action="store_true")
+    enrollment.add_argument("--journal-initial-minutes", type=int, choices=range(1, 10081), metavar="1..10080", default=5, help="Initial Linux journal lookback before a saved cursor exists")
     enrollment.add_argument("--enable-acquisitions", action="store_true")
     enrollment.add_argument("--eve-file", action="append", default=[])
     enrollment.add_argument('--firewall-file', action='append', default=[])
@@ -739,7 +788,7 @@ def main():
         token = args.token or os.getenv("CBB_ENROLLMENT_TOKEN", "")
         if not token:
             parser.error("Supply --token or CBB_ENROLLMENT_TOKEN")
-        config = {"server": args.server.rstrip("/"), "data": str(path.parent), "allowed_paths": [str(Path(p).resolve()) for p in args.allow_path], "enable_events": args.enable_events, "enable_acquisitions": args.enable_acquisitions, "eve_files": [str(Path(p).resolve()) for p in args.eve_file], "zeek_files": [str(Path(p).resolve()) for p in args.zeek_file], "yara_rules": str(Path(args.yara_rules).resolve()) if args.yara_rules else None, "ca_file": args.ca_file, "cert_file": args.cert_file, "key_file": args.key_file}
+        config = {"server": args.server.rstrip("/"), "data": str(path.parent), "allowed_paths": [str(Path(p).resolve()) for p in args.allow_path], "enable_events": args.enable_events, "journal_initial_minutes": args.journal_initial_minutes, "enable_acquisitions": args.enable_acquisitions, "eve_files": [str(Path(p).resolve()) for p in args.eve_file], "zeek_files": [str(Path(p).resolve()) for p in args.zeek_file], "yara_rules": str(Path(args.yara_rules).resolve()) if args.yara_rules else None, "ca_file": args.ca_file, "cert_file": args.cert_file, "key_file": args.key_file}
         config['firewall_files'] = [str(Path(p).resolve()) for p in args.firewall_file]
         with secure_client(config, enrollment=True) as client:
             response = client.post("/api/v1/collectors/enroll", json={"token": token, "name": args.name})
