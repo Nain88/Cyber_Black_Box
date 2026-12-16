@@ -1,5 +1,11 @@
 # Cyber Black Box
 
+## Windows LAN endpoint (pilot)
+
+Use the [Windows Endpoint guide](docs/WINDOWS_ENDPOINT.md) to connect approved Windows PCs to one central dashboard. Each enrollment gets a unique collector and asset ID. In **Collectors**, select **View evidence** to see records for that computer within your access permissions.
+
+Build the client on Windows with Python 3.12 and the project virtual environment using `./scripts/build-endpoint.ps1` in PowerShell. The ZIP is written to `release/CyberBlackBox-Endpoint-Windows.zip`. Start `Start-LAN-Receiver.cmd` on the main Windows PC and distribute only the client ZIP and trusted public connection profile. The client runs while its window is open. Two simulated endpoints were tested locally. Physical LAN validation remains pending.
+
 ## Run everything in Docker (recommended)
 
 The whole platform runs as **four containers** in Docker Desktop. It needs no Kali VM or host Python/Node installation. Docker Desktop still needs a supported Linux-container backend such as WSL 2.
