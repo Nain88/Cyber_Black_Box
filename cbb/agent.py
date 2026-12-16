@@ -159,6 +159,8 @@ def inside(path, roots):
 
 
 class Agent:
+    denied = False
+
     def __init__(self, config, root=None, client=None):
         self.config = config
         self.root = Path(root or config.get("data", "agent-data")).resolve()
@@ -626,6 +628,8 @@ class Agent:
         operations.append(("transport", deliver))
         operations.append(("acquisition", self.poll_acquisition))
         for name, operation in operations:
+            if self.denied:
+                break
             try:
                 operation()
                 self.errors.pop(name, None)

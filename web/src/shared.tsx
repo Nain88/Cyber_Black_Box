@@ -20,8 +20,10 @@ export function AddToCase({ids}:{ids:string[]}){
  return <><p className="lead">Add <strong>{ids.length}</strong> selected evidence record{ids.length===1?'':'s'} to a case. Originals remain unchanged.</p><State state={cases}><Form submit="Add evidence" onSubmit={async v=>{await act('/cases/'+encodeURIComponent(v.case_id)+'/evidence','POST',{evidence_ids:ids,reason:v.reason},'Evidence added to case');close()}}><SelectField label="Case" name="case_id" options={[{value:'',label:'Select a case'},...(cases.data||[]).map(c=>({value:c.id,label:caseLabel(c)}))]} required/><TextArea label="Reason for inclusion" name="reason" required defaultValue="Relevant to the investigation scope."/></Form></State></>;
 }
 
-export function EvidenceDetail({id}:{id:string}){
+export function EvidenceDetail({id,endpoints=[]}:{id:string;endpoints?:Row[]}){
  const {modal,go,session}=useApp();const state=useData('/evidence/'+encodeURIComponent(id));const [tab,setTab]=useState('Summary');const d=state.data;
+ const endpoint=endpoints.find(c=>c.id===d?.collector_id&&c.asset_id===d?.asset_id);
+ const machine=endpoint?.health?.endpoint;
  const subject=d?.envelope?.subject;const provenance=d?.envelope?.provenance;
  const hasSubject=subject&&typeof subject==='object'&&Object.keys(subject).length>0;const hasProvenance=provenance&&typeof provenance==='object'&&Object.keys(provenance).length>0;
  return <State state={state}>{d&&<>
@@ -31,6 +33,11 @@ export function EvidenceDetail({id}:{id:string}){
   <Tabs items={['Summary','Integrity','Envelope']} value={tab} onChange={setTab}/>
   {tab==='Summary'?<>
    <DetailGrid items={[["Event type",d.event_type],["Occurrence time",<Stamp value={d.occurred_at}/>],["Received",<Stamp value={d.received_at}/>],["Asset",<Id value={d.asset_id}/>],["Collector",<Id value={d.collector_id}/>],["Sequence",d.sequence]]}/>
+   {endpoint&&<><h3>Registered computer</h3><strong>{endpoint.name}</strong>
+    <p className="muted">{[machine?.hostname,machine?.os,machine?.architecture].filter(v=>typeof v==='string').join(' / ')}</p>
+    <div className="id-line">Asset <code>{d.asset_id}</code><CopyButton value={d.asset_id}/></div>
+    <div className="id-line">Collector <code>{d.collector_id}</code><CopyButton value={d.collector_id}/></div>
+    <small>Computer details reflect the current registry and last heartbeat.</small></>}
    {hasSubject&&<><h3>Source details</h3><StructuredView value={subject}/></>}
    {hasProvenance&&<><h3>Provenance</h3><StructuredView value={provenance}/></>}
    {!hasSubject&&!hasProvenance&&<Notice>No additional normalized source fields. Download Original bytes to inspect the preserved observation. Empty normalized fields do not mean that original evidence is missing.</Notice>}
