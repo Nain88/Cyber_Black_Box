@@ -263,3 +263,22 @@ def test_delivery_diagnostics_keep_source_and_oldest_timestamp_after_restart(tmp
         assert "503" in status["last_delivery_errors"]["linux.journal"]["message"]
     finally:
         spool.close()
+
+def test_windows_login_feed_only_forwards_unique_security_failures(tmp_path):
+    import json, pytest
+    from cbb.agent import Agent, Spool
+    agent = Agent.__new__(Agent)
+    agent.spool = Spool(tmp_path)
+    feed = tmp_path / "feed.json"
+    xml = '<Event><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4625</EventID><EventRecordID>10</EventRecordID><Channel>Security</Channel></System></Event>'
+    try:
+        feed.write_text(json.dumps({"events":[xml]}))
+        agent.read_login_feed(feed)
+        agent.read_login_feed(feed)
+        assert len(agent.spool.batch()) == 1
+        feed.write_text(json.dumps({"events":[xml.replace("4625","4624")]}))
+        with pytest.raises(ValueError):
+            agent.read_login_feed(feed)
+        assert len(agent.spool.batch()) == 1
+    finally:
+        agent.spool.close()
