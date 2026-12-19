@@ -1,7 +1,9 @@
+import {FindingScore} from './FindingScore';
+import {RefreshButton} from './ui';
 import {MotionControl,SignalLines} from './motion';
 import React, {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ArrowRight, Bell, BookOpen, Boxes, BrainCircuit, CheckCircle2, ChevronDown, ChevronRight, Clock3, Cloud, Cpu, FileCheck2, FileSearch, FileText, Fingerprint, FolderOpen, HardDriveDownload, History, LayoutDashboard, Link2, ListChecks, LoaderCircle, LockKeyhole, LogOut, Menu, Monitor, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Sun, Users, Wrench, X, type LucideIcon} from 'lucide-react';
+import {ArrowRight, Bell, BookOpen, Boxes, BrainCircuit, CheckCircle2, ChevronDown, ChevronRight, Clock3, Cloud, Cpu, FileCheck2, FileSearch, FileText, Fingerprint, FolderOpen, HardDriveDownload, History, LayoutDashboard, Link2, ListChecks, LoaderCircle, LockKeyhole, LogOut, Menu, Monitor, Moon, Network, Pause, Play, Plus, Radio,  Search, Settings, ShieldAlert, ShieldCheck, Sun, Users, Wrench, X, type LucideIcon} from 'lucide-react';
 import {api, setCsrf, type Row, bytes, pakistanTime, pakistanInputValue, pakistanInputToUtc, short, routeQuery, asArray, isOnline, severityLabels} from './lib';
 import './theme.css';
 import {GettingStarted} from './guide';
@@ -85,7 +87,7 @@ function App(){
      <button className="icon-button theme-toggle" title={theme==='dark'?'Switch to light theme':'Switch to dark theme'} aria-label={theme==='dark'?'Switch to light theme':'Switch to dark theme'} onClick={()=>setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?<Sun/>:<Moon/>}</button>
      <button className="profile" onClick={()=>context.modal('Account security',<AccountSecurity/>)}><span className="avatar">{session.user.username.slice(0,2).toUpperCase()}</span><span>{session.user.username}<small>{session.user.role}</small></span></button>
      <button title="Sign out" aria-label="Sign out" className="icon-button" onClick={async()=>{try{await api('/auth/session','DELETE');setSession(undefined);setCsrf('');setDialog(null);notify('Signed out')}catch(e){notify((e as Error).message,'error')}}}><LogOut size={17}/></button></div></header>
-   <main id="main-content" tabIndex={-1}><Page page={page} params={params}/></main>
+   <main id="main-content" tabIndex={-1}><LoginNotice key={session.user.id}/><Page page={page} params={params}/></main>
    <footer className="main-footer"><span>CYBER BLACK BOX · Evidence preservation platform</span><span>Deployment <Id value={status.deployment_id}/></span></footer>
   </div>
  </div>
@@ -125,7 +127,7 @@ function Overview(){
   [Monitor,'Collectors online',online==null?undefined:`${online} / ${collectors.length}`,'Heartbeat within 90 seconds','collectors',online&&online>0?'ok':'warn'],
  ];
  return <><SignalBanner/>
-  <PageHead eyebrow="Workspace" title="Security overview" description="Collection, preservation and case activity across your authorized scope." actions={<><button className="secondary" onClick={()=>setPaused(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>} {paused?'Resume':'Pause live'}</button><button className="primary" onClick={()=>{state.reload();alerts.reload();cases.reload()}}><RefreshCw size={16} className={state.loading?'spin':''}/> Refresh</button></>}/>
+  <PageHead eyebrow="Workspace" title="Security overview" description="Collection, preservation and case activity across your authorized scope." actions={<><button className="secondary" onClick={()=>setPaused(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>} {paused?'Resume':'Pause live'}</button><RefreshButton states={[state,alerts,cases]} run={()=>{state.reload();alerts.reload();cases.reload()}} label="Refresh" primary/></>}/>
   <State state={state}>
    <div className="refresh-line"><span className={'status-dot'+(state.error?' amber-dot':paused?' gray-dot':'')}/>{paused?'Live refresh paused':'Live · refreshes every 10 seconds while visible'}<span>Updated {pakistanTime(state.stamp)}</span></div>
    <div className="stats-grid">{kpis.map(([Icon,label,value,hint,link,tone])=><button key={label} className="stat-card" onClick={()=>go(link)}><div className="stat-top"><span>{label}</span><span className={'stat-icon '+tone}><Icon size={18}/></span></div><strong>{value??'—'}</strong><div>{hint}<ArrowRight size={14}/></div></button>)}</div>
@@ -157,7 +159,7 @@ function Overview(){
 function Evidence({params}:{params:URLSearchParams}){
  const {go,modal,session}=useApp();const [selected,setSelected]=useState<string[]>([]);const [severity,setSeverity]=useState('');
  const query={q:params.get('q')||'',source:params.get('source')||'',asset:params.get('asset')||'',start:params.get('start')||'',end:params.get('end')||'',cursor:params.get('cursor')||'',snapshot:params.get('snapshot')||''};
- const path=routeQuery('/evidence',query);const state=useData(path);const rows:Row[]=state.data?.items||[];const visible=severity?rows.filter(r=>String(r.severity)===severity):rows;
+ const path=routeQuery('/evidence',{...query,newest:'true'});const state=useData(path);const rows:Row[]=state.data?.items||[];const visible=severity?rows.filter(r=>String(r.severity)===severity):rows;
  const detail=params.get('id');const evidenceDialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{if(detail&&!evidenceDialog.current?.open)evidenceDialog.current?.showModal();},[detail]);
  useEffect(()=>setSelected([]),[path]);
@@ -168,7 +170,7 @@ function Evidence({params}:{params:URLSearchParams}){
   else state.reload();
  };
  const allSelected=!!visible.length&&visible.every(r=>selected.includes(r.id));
- return <><PageHead eyebrow="Investigation" title="Evidence explorer" description="Search preserved observations. Every record links back to its original bytes." actions={<button className="secondary" onClick={refreshEvidence}><RefreshCw size={16}/> Refresh results</button>}/>
+ return <><PageHead eyebrow="Investigation" title="Evidence explorer" description="Search preserved observations. Every record links back to its original bytes." actions={<RefreshButton states={[state]} run={refreshEvidence} label="Refresh results"/>}/>
   <Panel><form className="search-filters" onSubmit={e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.currentTarget).entries()) as Record<string,string>;go(routeQuery('evidence',{...v,start:pakistanInputToUtc(v.start),end:pakistanInputToUtc(v.end)}))}} key={path}>
    <div className="filter-row"><div className="search-box"><Search size={18}/><input aria-label="Search evidence" name="q" defaultValue={query.q} placeholder="Search summary, event type, evidence ID or SHA-256…"/></div>
     <select name="source" defaultValue={query.source} aria-label="Source"><option value="">All sources</option>{sources.map(s=><option key={s}>{s}</option>)}</select>
@@ -176,11 +178,11 @@ function Evidence({params}:{params:URLSearchParams}){
    <div className="filter-row"><label className="inline-label">From (PKT) <input type="datetime-local" name="start" defaultValue={pakistanInputValue(query.start)} aria-label="Received from, PKT"/></label><label className="inline-label">To (PKT) <input type="datetime-local" name="end" defaultValue={pakistanInputValue(query.end)} aria-label="Received until, PKT"/></label><button className="primary" type="submit"><Search size={15}/> Search</button><button className="text-button" type="button" onClick={e=>{e.currentTarget.form?.reset();setSeverity('');setSelected([]);go('evidence')}}>Clear filters</button></div>
   </form></Panel>
   {state.data?.reported_pending>0&&<Notice>Last collector reports show {state.data.reported_pending} outstanding records for this selection. Search covers preserved records only.</Notice>}
-  <div className="results-toolbar"><div><strong>{visible.length}</strong> {visible.length===1?'record':'records'} on this page {state.data&&<span className="muted">· frozen at sequence {state.data.snapshot}</span>}</div><div className="actions"><select aria-label="Filter severity on this page" value={severity} onChange={e=>setSeverity(e.target.value)}><option value="">All severities</option>{[5,4,3,2,1].map(n=><option value={n} key={n}>{severityLabels[n]}</option>)}</select>{roleWrite(session.user)&&<button className="secondary" disabled={!selected.length} onClick={()=>modal('Add selected evidence to a case',<AddToCase ids={selected}/>)}><FolderOpen size={15}/> Add {selected.length||''} to case</button>}</div></div>
+  <div className="results-toolbar"><div><strong>{visible.length}</strong> {visible.length===1?'record':'records'} on this page {state.data&&<span className="muted">· newest first · frozen at sequence {state.data.snapshot}</span>}</div><div className="actions"><select aria-label="Filter severity on this page" value={severity} onChange={e=>setSeverity(e.target.value)}><option value="">All severities</option>{[5,4,3,2,1].map(n=><option value={n} key={n}>{severityLabels[n]}</option>)}</select>{roleWrite(session.user)&&<button className="secondary" disabled={!selected.length} onClick={()=>modal('Add selected evidence to a case',<AddToCase ids={selected}/>)}><FolderOpen size={15}/> Add {selected.length||''} to case</button>}</div></div>
   <Panel><State state={state}><Table rows={visible} onRow={r=>go(routeQuery('evidence',{...query,id:r.id}))} columns={[
    {label:'',className:'select-col',render:r=><input type="checkbox" aria-label={'Select evidence '+r.id} checked={selected.includes(r.id)} onChange={e=>setSelected(s=>e.target.checked?[...s,r.id]:s.filter(id=>id!==r.id))}/>},
    {label:'Record / summary',render:r=><div className="table-title"><span className="mono">#{r.sequence} · {short(r.id)}</span><strong>{r.summary||r.event_type}</strong><small>{r.event_type}</small></div>},
-   {label:'Source',render:r=><span className="source-label">{r.source_type}</span>},{label:'Received (PKT)',render:r=><Stamp value={r.received_at}/>},{label:'Severity',render:r=><Severity value={r.severity}/>},{label:'Asset',render:r=><Id value={r.asset_id}/>}]} empty="No matching preserved records. Check collector coverage and outstanding events before drawing conclusions about this period."/>
+   {label:'Source',render:r=><span className="source-label">{r.source_type}</span>},{label:'Timeline (PKT)',render:r=><span title="Event occurrence time">{r.occurred_at?<Stamp value={r.occurred_at}/>:'Unknown'}</span>},{label:'Received (PKT)',render:r=><Stamp value={r.received_at}/>},{label:'Severity',render:r=><Severity value={r.severity}/>},{label:'Asset',render:r=><Id value={r.asset_id}/>}]} empty="No matching preserved records. Check collector coverage and outstanding events before drawing conclusions about this period."/>
    {!!visible.length&&<div className="table-footer"><label><input type="checkbox" checked={allSelected} onChange={e=>setSelected(e.target.checked?visible.map(r=>r.id):[])}/> Select all on this page</label><span>{selected.length} selected</span><div className="actions"><button className="secondary small" disabled={!query.cursor} onClick={()=>go(routeQuery('evidence',{...query,cursor:'',snapshot:''}))}>First page</button><button className="secondary small" disabled={!state.data?.next_cursor} onClick={()=>go(routeQuery('evidence',{...query,cursor:state.data.next_cursor,snapshot:state.data.snapshot}))}>Next page <ChevronRight size={15}/></button></div></div>}
   </State></Panel>
   {detail&&<dialog ref={evidenceDialog} className="evidence-dialog" aria-label="Evidence detail" onCancel={closeDetail} onClick={e=>{if(e.target===evidenceDialog.current)closeDetail()}}><div className="drawer-heading"><div className="eyebrow">Immutable evidence record</div><button className="icon-button" aria-label="Close evidence detail" onClick={closeDetail}><X size={18}/></button></div><EvidenceDetail key={detail} id={detail}/></dialog>}</>;
@@ -221,29 +223,63 @@ function CaseDetail({id}:{id:string}){
 }
 
 /* ---------------- Alerts ---------------- */
-function AlertDetail({a}:{a:Row}){const {close,go}=useApp();return <><DetailGrid items={[["Rule",a.rule_id],["Risk score",Number(a.risk).toFixed(2)],["Severity",<Severity value={a.severity}/>],["Model",a.model_id||'Rule based'],["Status",<Badge>{a.status}</Badge>],["Created",<Stamp value={a.created_at}/>]]}/><p>{a.explanation}</p><h3>Score components</h3><StructuredView value={a.components}/>{a.decision&&<><h3>Latest analyst decision</h3><StructuredView value={typeof a.decision==='string'?(()=>{try{return JSON.parse(a.decision)}catch{return a.decision}})():a.decision}/></>}<button className="secondary" onClick={()=>{close();go(routeQuery('evidence',{id:a.evidence_id}))}}>Open supporting evidence <ArrowRight size={15}/></button></>}
+function AlertDetail({a}:{a:Row}){const {close,go}=useApp();return <><FindingScore finding={a}/>{a.decision&&<><h3>Latest analyst decision</h3><StructuredView value={typeof a.decision==='string'?(()=>{try{return JSON.parse(a.decision)}catch{return a.decision}})():a.decision}/></>}<button className="secondary" onClick={()=>{close();go(routeQuery('evidence',{id:a.evidence_id}))}}>Open supporting evidence <ArrowRight size={15}/></button></>}
+function LoginNotice(){
+ const {go}=useApp();
+ const feed=useData<Row[]>('/alerts?order=newest&origin=login&limit=1',5000);
+ const [hidden,setHidden]=useState('');
+ const a=feed.data?.[0];
+ if(!a||a.status!=='NEW'||a.id===hidden||feed.error)return null;
+ return <div role="status" className="login-notice">
+  <Bell size={18}/><div><strong>{a.components.origin} · {a.components.repeated?'Repeated failed logins':'Failed login'}</strong>
+  <div className="muted"><Stamp value={a.created_at}/> · {a.components.source}</div></div>
+  <button className="secondary small" onClick={()=>go(routeQuery('evidence',{id:a.evidence_id}))}>Open evidence</button>
+  <button className="icon-button" aria-label="Dismiss login notification" onClick={()=>setHidden(a.id)}><X size={16}/></button>
+ </div>
+}
+function LoginSettings({settings}:{settings:Row}){
+ const {act,close}=useApp();
+ return <Form submit="Save login rule" onSubmit={async v=>{
+  await act('/login-alert-policy','PUT',v,'Login rule saved');close()
+ }}>
+  <p>Each failure creates a finding. Repeated attempts on the same asset and source raise the severity. Live, simulated and imported events are counted separately.</p>
+  <TextField type="number" label="Failed attempts" name="attempts" defaultValue={settings.attempts} min={2} max={100} required/>
+  <TextField type="number" label="Time window (minutes)" name="minutes" defaultValue={settings.minutes} min={1} max={1440} required/>
+  <small>New findings use this rule. Existing reviews stay unchanged.</small>
+ </Form>
+}
 function Alerts(){
- const {session,modal,act,close}=useApp();const state=useData<Row[]>('/alerts',15000);const [status,setStatus]=useState('');const [type,setType]=useState('All findings');
+ const {session,modal,act,close}=useApp();const [origin,setOrigin]=useState('all');
+ const policy=useData<Row>('/login-alert-policy');
+ const state=useData<Row[]>('/alerts?order=newest&origin='+origin,5000);const [status,setStatus]=useState('');const [type,setType]=useState('All findings');
  const items=(state.data||[]).filter(a=>(!status||a.status===status)&&(type==='All findings'||(type==='Model results'?!!a.model_id:!a.model_id)));
- return <><PageHead eyebrow="Investigation" title="Alerts & anomalies" description="Review ranked findings with their supporting evidence and record your decision." actions={<button className="secondary" onClick={state.reload}><RefreshCw size={16}/> Refresh</button>}/>
+ return <><PageHead eyebrow="Investigation" title="Alerts & anomalies" description="Review the newest findings and open the evidence behind each alert." actions={<RefreshButton states={[state]} run={state.reload} label="Refresh"/>}/>
   <Notice>Scores are investigation aids. A low score does not prove an event harmless; a high score does not establish malicious intent.</Notice>
+  <div className="login-options">
+   <select aria-label="Finding source" value={origin} onChange={e=>setOrigin(e.target.value)}>
+    <option value="all">All sources</option><option value="live">Live failed logins</option>
+    <option value="simulation">Simulated failed logins</option><option value="import">Imported failed logins</option>
+   </select>
+   {policy.data&&<span>Escalate at {policy.data.attempts} failures in {policy.data.minutes} min</span>}
+   {session.user.role==='admin'&&policy.data&&<button className="secondary small" onClick={()=>modal('Failed login rule',<LoginSettings settings={policy.data!}/>)}>Login settings</button>}
+  </div>
   <Panel><div className="panel-heading"><Tabs items={['All findings','Rule results','Model results']} value={type} onChange={setType}/><select aria-label="Alert status" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{['NEW','ACKNOWLEDGED','INVESTIGATING','DISMISSED','RESOLVED'].map(s=><option key={s}>{s}</option>)}</select></div>
-  <State state={state}><Table rows={items} onRow={a=>modal('Finding details',<AlertDetail a={a}/>)} columns={[{label:'Finding',render:a=><div className="table-title"><strong>{a.rule_id}</strong><small>{a.explanation}</small></div>},{label:'Risk',render:a=><span className={'risk-value'+(Number(a.risk)>70?' high-risk':'')}>{Number(a.risk).toFixed(1)}</span>},{label:'Severity',render:a=><Severity value={a.severity}/>},{label:'Status',render:a=><Badge>{a.status}</Badge>},{label:'Asset',render:a=><Id value={a.asset_id}/>},{label:'Review',render:a=>roleWrite(session.user)?<button className="secondary small" onClick={()=>modal('Record analyst decision',<Form submit="Save decision" onSubmit={async v=>{await act('/alerts/'+encodeURIComponent(a.id)+'/decisions','POST',v,'Decision recorded');close()}}><Notice tone="warning">{a.rule_id}: {a.explanation}</Notice><SelectField label="Decision status" name="status" options={['ACKNOWLEDGED','INVESTIGATING','DISMISSED','RESOLVED']} defaultValue="ACKNOWLEDGED"/><TextArea label="Reason and supporting observations" name="reason" required/></Form>)}>Review <ChevronRight size={14}/></button>:<span className="muted">Read only</span>}]} empty="No findings match this filter. Rule processing and model scoring produce separate results."/></State></Panel></>;
+  <State state={state}><Table rows={items} onRow={a=>modal('Finding details',<AlertDetail a={a}/>)} columns={[{label:'Finding',render:a=><div className="table-title"><strong>{a.rule_id}</strong><small>{a.explanation}</small><small><Stamp value={a.created_at}/></small></div>},{label:'Risk',render:a=><span className={'risk-value'+(Number(a.risk)>70?' high-risk':'')}>{Number(a.risk).toFixed(1)}</span>},{label:'Severity',render:a=><Severity value={a.severity}/>},{label:'Status',render:a=><Badge>{a.status}</Badge>},{label:'Asset',render:a=><Id value={a.asset_id}/>},{label:'Evidence',render:a=><a href={'#'+routeQuery('evidence',{id:a.evidence_id})}>Open evidence</a>},{label:'Review',render:a=>roleWrite(session.user)?<button className="secondary small" onClick={()=>modal('Record analyst decision',<Form submit="Save decision" onSubmit={async v=>{await act('/alerts/'+encodeURIComponent(a.id)+'/decisions','POST',v,'Decision recorded');close()}}><Notice tone="warning">{a.rule_id}: {a.explanation}</Notice><SelectField label="Decision status" name="status" options={['ACKNOWLEDGED','INVESTIGATING','DISMISSED','RESOLVED']} defaultValue="ACKNOWLEDGED"/><TextArea label="Reason and supporting observations" name="reason" required/></Form>)}>Review <ChevronRight size={14}/></button>:<span className="muted">Read only</span>}]} empty="No findings match this filter. Rule processing and model scoring produce separate results."/></State></Panel></>;
 }
 
 /* ---------------- Timeline ---------------- */
 function Timeline(){
- const {go,modal,act,close,session}=useApp();const incidents=useData<Row[]>('/incidents');const events=useData('/evidence?limit=200');
+ const {go,modal,act,close,session}=useApp();const incidents=useData<Row[]>('/incidents');const events=useData('/evidence?limit=200&newest=true');
  const [view,setView]=useState('Correlated incidents');const [sort,setSort]=useState('Occurrence time');const [lane,setLane]=useState('');
  const time=(x:Row)=>Date.parse(x.occurred_at||x.received_at)||0;
  const rows=(events.data?.items||[]).filter((x:Row)=>!lane||x.source_type===lane).slice().sort((a:Row,b:Row)=>sort==='Receipt sequence'?a.sequence-b.sequence:time(a)-time(b));
- return <><PageHead eyebrow="Investigation" title="Timeline & correlation" description="Follow event sequences and inspect why observations were linked." actions={<button className="secondary" onClick={()=>{incidents.reload();events.reload()}}><RefreshCw size={16}/> Refresh</button>}/>
+ return <><PageHead eyebrow="Investigation" title="Timeline & correlation" description="Follow event sequences and inspect why observations were linked." actions={<RefreshButton states={[incidents,events]} run={()=>{incidents.reload();events.reload()}} label="Refresh"/>}/>
   <Panel><div className="panel-heading"><Tabs items={['Correlated incidents','Event timeline']} value={view} onChange={setView}/><div className="actions">{view==='Event timeline'&&<><select value={lane} onChange={e=>setLane(e.target.value)} aria-label="Source lane"><option value="">All source lanes</option>{sources.map(s=><option key={s}>{s}</option>)}</select><select value={sort} onChange={e=>setSort(e.target.value)} aria-label="Timeline sort"><option>Occurrence time</option><option value="Receipt sequence">Received time (receipt sequence)</option></select></>}</div></div>
   {view==='Correlated incidents'?<State state={incidents}><div className="incident-list">{(incidents.data||[]).map(i=><article className="incident" key={i.id}><div className="incident-header"><span className="incident-icon"><Network size={20}/></span><div><h3>{i.title}</h3><p>{i.rule_id} · v{i.version} · asset {short(i.asset_id)}</p></div><Badge tone={i.confidence>=.8?'blue':'amber'}>{Math.round(i.confidence*100)}% confidence</Badge></div>
    <div className="evidence-chain">{asArray<string>(i.evidence_ids).map((id,n)=><React.Fragment key={id}>{n>0&&<ArrowRight size={16}/>}<button onClick={()=>go(routeQuery('evidence',{id}))}><FileCheck2 size={15}/><Id value={id}/></button></React.Fragment>)}</div>
    <div className="incident-footer"><Stamp value={i.created_at}/><div className="actions"><button className="text-button" onClick={()=>modal('Correlation decision history',<><Notice>Correlation proposes a relationship. Confidence reflects the available join keys and time window.</Notice><StructuredView value={i.decisions} empty="No analyst decisions recorded yet."/></>)}>Decision history ({asArray(i.decisions).length})</button>{roleWrite(session.user)&&<button className="secondary small" onClick={()=>modal('Review correlated incident',<Form submit="Record review" onSubmit={async v=>{await act('/incidents/'+encodeURIComponent(i.id)+'/decisions','POST',v,'Incident review appended');close()}}><SelectField label="Decision" name="decision" options={['accepted','rejected','needs-review']}/><TextArea label="Reason" name="reason" required/><Notice>This decision appends a new incident version. Original evidence remains unchanged.</Notice></Form>)}>Review link</button>}</div></div></article>)}</div>
    {!incidents.data?.length&&<Empty title="No correlated incidents yet" description="The engine links related process, file and network observations using asset, process identity and bounded time windows."/>}</State>
-  :<State state={events}><div style={{padding:'14px 18px 0'}}><Notice>Showing up to 200 records from the first frozen page. Unknown occurrence times use receipt time and are marked explicitly. Use Evidence explorer to search the complete archive.</Notice></div><div className="event-timeline">{rows.map((e:Row)=><button key={e.id} className="timeline-event" onClick={()=>go(routeQuery('evidence',{id:e.id}))}><div className="timeline-time"><Stamp value={sort==='Receipt sequence'?e.received_at:e.occurred_at||e.received_at}/><small>Sequence {e.sequence}</small></div><div className={'timeline-dot severity-'+(Number(e.severity)||0)}/><div className="timeline-body"><div><span className="source-label">{e.source_type}</span><Severity value={e.severity}/>{!e.occurred_at&&<Badge tone="amber">Receipt time</Badge>}</div><strong>{e.summary||e.event_type}</strong><small>{e.event_type} · {short(e.asset_id)}</small></div><ChevronRight size={16}/></button>)}</div>{!rows.length&&<Empty description="No evidence is available for this source lane."/>}</State>}</Panel></>;
+  :<State state={events}><div style={{padding:'14px 18px 0'}}><Notice>Showing up to 200 records from the latest frozen page. Unknown occurrence times use receipt time and are marked explicitly. Use Evidence explorer to search the complete archive.</Notice></div><div className="event-timeline">{rows.map((e:Row)=><button key={e.id} className="timeline-event" onClick={()=>go(routeQuery('evidence',{id:e.id}))}><div className="timeline-time"><Stamp value={sort==='Receipt sequence'?e.received_at:e.occurred_at||e.received_at}/><small>Sequence {e.sequence}</small></div><div className={'timeline-dot severity-'+(Number(e.severity)||0)}/><div className="timeline-body"><div><span className="source-label">{e.source_type}</span><Severity value={e.severity}/>{!e.occurred_at&&<Badge tone="amber">Receipt time</Badge>}</div><strong>{e.summary||e.event_type}</strong><small>{e.event_type} · {short(e.asset_id)}</small></div><ChevronRight size={16}/></button>)}</div>{!rows.length&&<Empty description="No evidence is available for this source lane."/>}</State>}</Panel></>;
 }
 
 createRoot(document.getElementById('root')!).render(<App/>);

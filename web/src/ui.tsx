@@ -1,6 +1,6 @@
 import {SignalLines} from './motion';
 import React, {createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
-import {Check, CircleHelp, Copy, Layers3, LoaderCircle, ShieldAlert, TriangleAlert} from 'lucide-react';
+import {Check, CircleHelp, Copy, Layers3, RefreshCw, LoaderCircle, ShieldAlert, TriangleAlert} from 'lucide-react';
 import {api, type Row, pakistanTime, short, pretty, statusTone, severityLabel} from './lib';
 
 export type Session={user:Row;csrf:string};
@@ -49,6 +49,20 @@ export function useData<T=any>(path:string|null,poll=0){
 }
 export type DataState=ReturnType<typeof useData>;
 
+export function RefreshButton({states,run,label='Refresh',primary=false,disabled=false}:{
+ states:DataState[];run:()=>void;label?:string;primary?:boolean;disabled?:boolean
+}){
+ const [requested,setRequested]=useState(false);
+ const busy=states.some(s=>s.loading);
+ const failed=states.some(s=>s.error);
+ const stamp=states.map(s=>s.stamp).sort().pop();
+ return <div className="actions">
+  {requested&&<small role="status" className="muted">{busy?'Loading…':failed?'Refresh failed':stamp?'Updated '+pakistanTime(stamp):''}</small>}
+  <button className={primary?'primary':'secondary'} disabled={disabled||busy} aria-busy={busy} onClick={()=>{setRequested(true);run()}}>
+   <RefreshCw size={16} className={busy?'spin':''}/> {busy?'Refreshing…':label}
+  </button>
+ </div>
+}
 export function State({state,children,empty,description}:{state:DataState;children:ReactNode;empty?:boolean;description?:string}){
  return <>{state.error&&<div className="notice danger" role="alert"><ShieldAlert size={18}/><div><strong>{state.data?'Showing previous results. ':''}{state.error}</strong><small>Refresh to try again. Existing values are not replaced with zeros.</small></div><button className="small secondary" onClick={state.reload}>Retry</button></div>}{!state.data&&state.loading?<div className="loading"><LoaderCircle className="spin" size={18}/>Loading…</div>:empty?<Empty description={description}/>:children}</>;
 }

@@ -1,5 +1,6 @@
+import {RefreshButton} from './ui';
 import React, {useState} from 'react';
-import {Pause, Play, RefreshCw, ArrowRight, ShieldCheck, Radio, Bell, Activity} from 'lucide-react';
+import {Pause, Play,  ArrowRight, ShieldCheck, Radio, Bell, Activity} from 'lucide-react';
 import {useApp, useData, State, Panel, PageHead, Notice, Badge, Table, Stamp, Severity, sources, StructuredView} from './ui';
 import {type Row, pakistanTime, parseJson, isOnline, routeQuery, asArray} from './lib';
 
@@ -46,7 +47,7 @@ export function LiveMonitor(){
  const rt=runtime.data;
  const reloadAll=()=>{events.reload();volume.reload();alerts.reload();runtime.reload();collectors.reload();health.reload()};
  const monitor=events.error?'Stale':paused?'Paused':'Live';
- return <><PageHead eyebrow="Workspace" title="Live monitor" description="Latest preserved observations, threat indicators and sensor coverage. Updates every five seconds while visible." actions={<><button className="secondary" onClick={()=>setPaused(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>} {paused?'Resume':'Pause'}</button><button className="primary" onClick={reloadAll}><RefreshCw size={16}/> Refresh</button></>}/>
+ return <><PageHead eyebrow="Workspace" title="Live monitor" description="Latest preserved observations, threat indicators and sensor coverage. Updates every five seconds while visible." actions={<><button className="secondary" onClick={()=>setPaused(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>} {paused?'Resume':'Pause'}</button><RefreshButton states={[events,volume,alerts,runtime,collectors,health]} run={reloadAll} label="Refresh" primary/></>}/>
   <Notice>Capture covers configured sources only. Suricata sees its selected interface; encrypted payloads and unseen devices remain outside coverage. A firewall drop or an alert is an observation to investigate, not proof of a successful attack.</Notice>
   <div className="stats-grid">
    <div className="stat-card"><div className="stat-top"><span>Monitor</span><span className={'stat-icon '+(events.error?'danger':paused?'warn':'ok')}><Radio size={18}/></span></div><strong className="stat-word">{monitor}</strong><small>Last refresh <Stamp value={events.stamp}/></small></div>
