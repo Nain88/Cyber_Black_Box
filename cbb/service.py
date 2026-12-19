@@ -14,6 +14,7 @@ from sqlalchemy import select, update, delete, func, and_, or_
 from . import db as D
 from .config import Settings
 from .crypto import uid, now, sha, file_sha, canon, dumps, loads, chain_hash, atomic_write, keypair, public_b64, sign, verify_signature
+from . import login_alerts
 from .schema import WireEvent, normalize, parse_time
 
 
@@ -90,10 +91,14 @@ class Service:
             except DomainError:pass
         raise DomainError("NOT_FOUND","Evidence not found in an assigned case",404)
 
-    def scope_evidence(self,user):
+    def scope_evidence(self,user,*,ordered_page=False):
         if user["role"]=="investigator":return None
         assigned=select(D.cases.c.id).where(or_(D.cases.c.owner_id==user["id"],D.cases.c.id.in_(select(D.case_members.c.case_id).where(D.case_members.c.user_id==user["id"]))))
-        return D.evidence.c.id.in_(select(D.case_evidence.c.evidence_id).where(and_(D.case_evidence.c.case_id.in_(assigned),D.case_evidence.c.active==True)))
+        links=select(D.case_evidence.c.evidence_id).where(and_(D.case_evidence.c.case_id.in_(assigned),D.case_evidence.c.active==True))
+        # A short ordered page can probe membership by ID instead of materializing every case link.
+        if ordered_page:
+            return links.where(D.case_evidence.c.evidence_id==D.evidence.c.id).correlate(D.evidence).exists()
+        return D.evidence.c.id.in_(links)
 
     def enroll(self,token,name=None):
         with self.db.tx() as c:
@@ -178,7 +183,7 @@ class Service:
                     c.execute(update(D.chains).where(D.chains.c.id==chain["id"]).values(head_sequence=seq,head_hash=digest))
                     c.execute(update(D.receipts).where(D.receipts.c.id==receipt["id"]).values(state="SEALED"))
                     self.audit(c,collector["id"],"EVIDENCE_SEALED",receipt["evidence_id"],details={"sequence":str(seq)})
-                    if env["event_type"] in {"audit.policy.change", "file.modified"}:
+                    if env["event_type"] in login_alerts.EVENTS or env["event_type"] in {"audit.policy.change", "file.modified"}:
                         item = row(c, select(D.evidence).where(D.evidence.c.id == receipt["evidence_id"]))
                         self.record_indicator(c, item, env, specific_only=True)
                     # Publish sensor indicators in the sealing transaction so a
@@ -244,9 +249,33 @@ class Service:
                     c.execute(D.witness_receipts.insert().values(id=uid(),checkpoint_id=cp["id"],receipt=dumps(receipt),independent=self.settings.witness_independent,created_at=now()))
                     self.audit(c,"system","CHECKPOINT_WITNESSED",cp["id"])
 
-    def verify(self,checkpoint_doc=None,check_budget=lambda: None):
+    def verify(self,checkpoint_doc=None,check_budget=lambda: None, *, job_id=None):
         failures=[];checked=0;unavailable=0
         with self.db.read() as c:
+            # Count and scan the same snapshot. Only publish completed units.
+            done = last_percent = 0
+            last_write = 0.0
+            if job_id:
+                total = sum(c.scalar(select(func.count()).select_from(table))
+                            for table in (D.checkpoints, D.evidence, D.custody, D.artifacts))
+                total += c.scalar(select(func.count()).select_from(D.segments).where(D.segments.c.closed.is_(True)))
+
+            def tracked(items):
+                nonlocal done, last_percent, last_write
+                for value in items:
+                    yield value
+                    if not job_id:
+                        continue
+                    done += 1
+                    percent = min(99, done * 100 // max(total, 1))
+                    if percent <= last_percent or time.monotonic() - last_write < 1:
+                        continue
+                    with self.db.tx() as writer:
+                        writer.execute(update(D.jobs).where(
+                            D.jobs.c.id == job_id, D.jobs.c.state == "RUNNING"
+                        ).values(progress=percent, updated_at=now()))
+                    last_percent, last_write = percent, time.monotonic()
+
             latest=row(c,select(D.checkpoints).order_by(D.checkpoints.c.sequence.desc()).limit(1))
             cp=checkpoint_doc or (loads(latest["document"]) if latest else None)
             trusted=None
@@ -254,7 +283,7 @@ class Service:
                 try:trusted=verify_signature(cp,"CBB-CHECKPOINT-v1",self.deployment["public_key"])
                 except Exception:failures.append({"code":"BAD_SIGNATURE","target":"checkpoint"})
             previous_cp="0"*64
-            for cp_index, saved in enumerate(rows(c,select(D.checkpoints).order_by(D.checkpoints.c.sequence)),1):
+            for cp_index, saved in enumerate(tracked(rows(c,select(D.checkpoints).order_by(D.checkpoints.c.sequence))),1):
                 check_budget()
                 try:
                     doc=loads(saved["document"]);value=verify_signature(doc,"CBB-CHECKPOINT-v1",self.deployment["public_key"])
@@ -266,7 +295,7 @@ class Service:
                 failures.append({"code":"DEPLOYMENT_MISMATCH","target":"checkpoint"})
             for purpose,table,hash_col in (("evidence",D.evidence,"record_hash"),("custody",D.custody,"entry_hash")):
                 chain=self.chain(c,purpose);previous=chain["genesis"];expected=1;heads={0:previous}
-                for item in rows(c,select(table).order_by(table.c.sequence)):
+                for item in tracked(c.execute(select(table).order_by(table.c.sequence)).mappings()):
                     check_budget()
                     if item["sequence"]!=expected:failures.append({"code":"MISSING_RECORD","target":purpose,"sequence":expected})
                     if item["previous_hash"]!=previous:failures.append({"code":"BROKEN_LINK","target":item["id"]})
@@ -291,7 +320,7 @@ class Service:
                 if trusted:
                     anchor=next((h for h in trusted["chains"] if h["purpose"]==purpose),None)
                     if not anchor or anchor["id"]!=chain["id"] or anchor.get("genesis")!=chain["genesis"] or heads.get(int(anchor["sequence"]))!=anchor["head_hash"]:failures.append({"code":"CHECKPOINT_MISMATCH","target":purpose})
-            for seg in rows(c,select(D.segments).where(D.segments.c.closed==True)):
+            for seg in tracked(rows(c,select(D.segments).where(D.segments.c.closed==True))):
                 check_budget()
                 try:
                     if sha((self.root/seg["path"]).read_bytes())!=seg["sha256"]:failures.append({"code":"SEGMENT_MISMATCH","target":seg["id"]})
@@ -305,7 +334,7 @@ class Service:
                             manifest=(self.root/actual["path"]).with_suffix(".manifest.json").read_bytes()
                             if sha(manifest)!=seg["manifest_sha256"]:failures.append({"code":"MANIFEST_MODIFIED","target":seg["id"]})
                         except OSError:failures.append({"code":"MANIFEST_UNAVAILABLE","target":seg["id"]})
-            for artifact in rows(c,select(D.artifacts)):
+            for artifact in tracked(rows(c,select(D.artifacts))):
                 check_budget()
                 try:
                     import hashlib
@@ -337,6 +366,8 @@ class Service:
 
     def record_indicator(self,c,item,env=None,*,specific_only=False):
         event_type=item['event_type']
+        if event_type in login_alerts.EVENTS:
+            return login_alerts.record(c, item, env or loads(item["envelope"]))
         rule = None
         if event_type in {"audit.policy.change", "file.modified"}:
             subject = (env if env is not None else loads(item["envelope"]))["subject"]
@@ -481,7 +512,7 @@ class Service:
         payload=loads(job["payload"])
         if job["kind"]=="analyze":self.analyze(payload["evidence_id"]);return {"analyzed":payload["evidence_id"]}
         if job["kind"]=="verify":
-            result=self.verify(payload.get("checkpoint"))
+            result=self.verify(payload.get("checkpoint"), job_id=job["id"])
             with self.db.tx() as c:
                 c.execute(D.verifications.insert().values(id=uid(),job_id=job["id"],result=dumps(result),created_at=now()))
                 self.audit(c,job["actor_id"],"VERIFICATION_COMPLETED",job["id"],result["status"])

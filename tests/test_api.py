@@ -193,3 +193,71 @@ def test_duplicate_json_guard_covers_all_json_media_types(app_client, content_ty
     response = c.post("/api/v1/cases", content='{"title":"First title","title":"Second title"}', headers=headers)
     assert response.status_code == 400
     assert len(c.get("/api/v1/cases").json()) == 1
+
+
+def test_evidence_newest_refresh_and_frozen_pagination(app_client):
+    _, client = app_client
+    case = client.get("/api/v1/cases").json()[0]["id"]
+    def add(label):
+        assert client.post("/api/v1/imports", json={
+            "case_id": case, "source_type": "lab.fixture", "format": "text", "content": label
+        }).status_code == 201
+    add("older")
+    add("recent")
+    url = "/api/v1/evidence?newest=true&limit=1"
+    first = client.get(url).json()
+    assert first["items"][0]["sequence"] == 2
+    add("fresh")
+    following = client.get("/api/v1/evidence", params={"newest": True, "limit": 1,
+        "cursor": first["next_cursor"], "snapshot": first["snapshot"]}).json()
+    assert [r["sequence"] for r in following["items"]] == [1]
+    assert client.get(url).json()["items"][0]["sequence"] == 3
+    assert client.get("/api/v1/evidence").json()["items"][0]["sequence"] == 1
+
+def test_login_alert_policy_and_origins(app_client):
+    import time, base64
+    from cbb.crypto import uid,sha
+    from cbb import db as D
+    from sqlalchemy import select
+    app, client = app_client
+    s = app.state.service
+    url = "/api/v1/login-alert-policy"
+    assert client.get(url).json() == {"attempts":5,"minutes":5}
+    assert client.put(url,json={"attempts":1,"minutes":1}).status_code == 422
+    assert client.put(url,json={"attempts":2,"minutes":1}).status_code == 200
+    with s.db.tx() as c:
+        c.execute(D.enrollments.insert().values(id=uid(),token_hash=sha(b"unit"),name="Fixture",os="test",expires=time.time()+600,used=False))
+    creds=s.enroll("unit")
+    intake=client.get('/api/v1/cases').json()[0]['id']
+    with s.db.tx() as c:
+        c.execute(D.collectors.update().where(D.collectors.c.id==creds["collector_id"]).values(configuration=json.dumps({"intake_case_id":intake})))
+    with s.db.read() as c:
+        col=c.execute(select(D.collectors).where(D.collectors.c.id==creds["collector_id"])).mappings().one()
+    xml=b'<Event><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4625</EventID></System></Event>'
+    def send(i,src,kind,raw,minute=0,imported=False):
+        stamp=f"2026-12-19T10:{minute:02d}:00.000Z"
+        wire=dict(boot_id="test",source_seq=str(i),source_type=src,event_type=kind,
+                  raw_base64=base64.b64encode(raw).decode(),raw_sha256=sha(raw),
+                  raw_media_type="application/xml" if raw.startswith(b"<") else "application/json",
+                  original_timestamp=stamp,collected_at=stamp,source_cursor={"imported":imported})
+        result=s.accept(col,[wire])[0]
+        s.seal_pending()
+        return result['evidence_id']
+    sim=send(1,"lab.fixture","lab.simulated.auth.failure",b'{}')
+    send(2,"windows.event","windows.event",xml)
+    send(3,"linux.journal","journal.entry",b'{"MESSAGE":"Failed password for test"}')
+    send(4,"lab.fixture","lab.simulated.auth.failure",b'{}',1)
+    send(5,"windows.event","windows.event",xml,3)
+    send(6,"windows.event","windows.event",xml,3)
+    send(7,"linux.journal","journal.entry",b'{"MESSAGE":"normal"}')
+    send(8,"windows.event","windows.event",xml,9,True)
+    s.analyze(sim)
+    def alerts(origin):
+        return client.get('/api/v1/alerts?origin='+origin).json()
+    assert len(alerts("simulation"))==2
+    assert len(alerts("live"))==4
+    assert len(alerts("import"))==1
+    assert sum(a["components"]["repeated"] for a in alerts("live"))==1
+    assert alerts("simulation")[0]["components"]["repeated"]
+    assert len(alerts("login&limit=1"))==1
+    assert sim in {a['evidence_id'] for a in alerts("simulation")}

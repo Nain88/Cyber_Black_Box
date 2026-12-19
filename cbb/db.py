@@ -49,6 +49,11 @@ lab_runs = table("lab_runs", idcol(), txt("actor_id"), txt("case_id"), txt("scen
 # These indexes support bounded queue claims, ordered paging and correlation.
 # They do not change immutable evidence or its signed representation.
 PERFORMANCE_INDEXES = (
+    Index("ix_cbb_alerts_recent", alerts.c.created_at.desc(), alerts.c.id),
+    Index("ix_cbb_alerts_rank", alerts.c.risk.desc(), alerts.c.id),
+    Index("ix_cbb_evidence_source_seq", evidence.c.source_type, evidence.c.sequence),
+    Index("ix_cbb_evidence_asset_seq", evidence.c.asset_id, evidence.c.sequence),
+    Index("ix_cbb_case_active_evidence", case_evidence.c.case_id, case_evidence.c.active, case_evidence.c.evidence_id),
     Index("ix_cbb_jobs_lane", jobs.c.state, jobs.c.kind, jobs.c.created_at, jobs.c.next_attempt),
     Index("ix_cbb_jobs_pending", jobs.c.state, jobs.c.created_at),
     Index("ix_cbb_receipts_pending", receipts.c.state, receipts.c.received_at),

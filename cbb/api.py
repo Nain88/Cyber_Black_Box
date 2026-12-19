@@ -161,14 +161,19 @@ def create_app(settings=None):
 
     def user(request:Request):
         token=request.cookies.get("cbb_session","")
-        with service.db.tx() as c:
+        with service.db.read() as c:
             session=row(c,select(D.sessions).where(D.sessions.c.token_hash==sha(token.encode()))) if token else None
             if not session or time.time()-session["created"]>28800 or time.time()-session["last_seen"]>1800:raise DomainError("UNAUTHENTICATED","Sign in required",401)
             u=row(c,select(D.users).where(D.users.c.id==session["user_id"]))
             if not u or not u["active"]:raise DomainError("UNAUTHENTICATED","Account unavailable",401)
             if request.method not in ("GET","HEAD") and not secrets.compare_digest(request.headers.get("x-csrf-token",""),session["csrf"]):raise DomainError("CSRF","Refresh your session and retry",403)
-            c.execute(update(D.sessions).where(D.sessions.c.id==session["id"]).values(last_seen=time.time()))
-            u["csrf"]=session["csrf"];return u
+        # Concurrent dashboard polls share a read snapshot and avoid a disk sync per request.
+        seen=time.time()
+        if seen-session["last_seen"]>=5:
+            with service.db.tx() as c:
+                c.execute(update(D.sessions).where(D.sessions.c.id==session["id"],
+                    D.sessions.c.last_seen<=seen-5).values(last_seen=seen))
+        u["csrf"]=session["csrf"];return u
 
     def admin(u=Depends(user)):
         if u["role"]!="admin":raise DomainError("FORBIDDEN","Administrator role required",403)
@@ -324,16 +329,15 @@ def create_app(settings=None):
     @app.get("/api/v1/overview")
     def overview(u=Depends(user)):
         with service.db.read() as c:
-            scope=service.scope_evidence(u);query=select(func.count()).select_from(D.evidence)
-            if scope is not None:query=query.where(scope)
-            count=c.execute(query).scalar()
-            pending=c.execute(select(func.count()).select_from(D.receipts).where(D.receipts.c.state=="STAGED")).scalar()
+            scope=service.scope_evidence(u)
             health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state))
             case_query=select(func.count()).select_from(D.cases).where(or_(D.cases.c.owner_id==u["id"],D.cases.c.id.in_(select(D.case_members.c.case_id).where(D.case_members.c.user_id==u["id"]))))
             case_count=c.execute(case_query).scalar()
             latest=row(c,select(D.checkpoints.c.id,D.checkpoints.c.created_at).order_by(D.checkpoints.c.sequence.desc()).limit(1))
             groups=rows(c,select(D.evidence.c.source_type,func.count().label("count")).where(scope if scope is not None else True).group_by(D.evidence.c.source_type))
             receipts=rows(c,select(D.receipts.c.state,func.count().label("count")).group_by(D.receipts.c.state))
+            count=sum(g["count"] for g in groups)
+            pending=sum(r["count"] for r in receipts if r["state"]=="STAGED")
             verification=row(c,select(D.verifications).order_by(D.verifications.c.created_at.desc()).limit(1))
         disk=shutil.disk_usage(service.root)
         return {"evidence":count,"pending":pending,"cases":case_count,"collectors":health,"sources":groups,"receipts":receipts,"checkpoint":latest,"verification":loads(verification["result"]) if verification else None,"disk":{"free":disk.free,"total":disk.total},"worker":worker_errors,"mode":service.settings.mode,"witness_configured":bool(service.settings.witness_url),"witness_independent":service.settings.witness_independent}
@@ -436,18 +440,19 @@ def create_app(settings=None):
         return r
 
     @app.get("/api/v1/evidence")
-    def evidence(q:str="",source:str="",asset:str="",start:str="",end:str="",cursor:int=0,snapshot:int=0,limit:int=Query(50,ge=1,le=200),u=Depends(user)):
+    def evidence(q:str="",source:str="",asset:str="",start:str="",end:str="",cursor:int=0,snapshot:int=0,newest:bool=False,limit:int=Query(50,ge=1,le=200),u=Depends(user)):
         with service.db.tx() as c:
             head=service.chain(c,"evidence")["head_sequence"];snapshot=snapshot or head
-            query=select(D.evidence.c.id,D.evidence.c.sequence,D.evidence.c.asset_id,D.evidence.c.source_type,D.evidence.c.event_type,D.evidence.c.occurred_at,D.evidence.c.received_at,D.evidence.c.severity,D.evidence.c.summary).where(and_(D.evidence.c.sequence>cursor,D.evidence.c.sequence<=snapshot))
-            scope=service.scope_evidence(u)
+            query=select(D.evidence.c.id,D.evidence.c.sequence,D.evidence.c.asset_id,D.evidence.c.source_type,D.evidence.c.event_type,D.evidence.c.occurred_at,D.evidence.c.received_at,D.evidence.c.severity,D.evidence.c.summary).where(D.evidence.c.sequence<=snapshot)
+            if cursor:query=query.where(D.evidence.c.sequence<cursor if newest else D.evidence.c.sequence>cursor)
+            scope=service.scope_evidence(u,ordered_page=True)
             if scope is not None:query=query.where(scope)
             if q:query=query.where(or_(D.evidence.c.summary.contains(q[:200],autoescape=True),D.evidence.c.event_type.contains(q[:200],autoescape=True),D.evidence.c.id==q,D.evidence.c.raw_sha256==q))
             if source:query=query.where(D.evidence.c.source_type==source)
             if asset:query=query.where(D.evidence.c.asset_id==asset)
             if start:query=query.where(D.evidence.c.received_at>=start)
             if end:query=query.where(D.evidence.c.received_at<=end)
-            result=rows(c,query.order_by(D.evidence.c.sequence).limit(limit+1));more=len(result)>limit;result=result[:limit]
+            result=rows(c,query.order_by(D.evidence.c.sequence.desc() if newest else D.evidence.c.sequence).limit(limit+1));more=len(result)>limit;result=result[:limit]
             service.audit(c,u["id"],"EVIDENCE_SEARCH","query",details={"q":q[:200],"snapshot":str(snapshot),"returned_ids":[r["id"] for r in result]})
             response = {"items":result,"snapshot":snapshot,"next_cursor":result[-1]["sequence"] if more else None}
             if u["role"] == "admin":
@@ -475,7 +480,7 @@ def create_app(settings=None):
     def detail(eid:str,u=Depends(user)):
         with service.db.tx() as c:
             item=service.visible_evidence(c,u,eid);item["envelope"]=loads(item["envelope"])
-            service.audit(c,u["id"],"EVIDENCE_VIEW",eid)
+            service.audit(c,u["id"],"EVIDENCE_VIEW",eid,reason="System: Evidence details requested")
             return item
 
     @app.get("/api/v1/evidence/{eid}/raw")
@@ -483,7 +488,7 @@ def create_app(settings=None):
         with service.db.tx() as c:
             item=service.visible_evidence(c,u,eid)
             if u["role"]=="auditor":raise DomainError("FORBIDDEN","Auditor cannot download raw evidence",403)
-            service.audit(c,u["id"],"RAW_ACCESS",eid)
+            service.audit(c,u["id"],"RAW_ACCESS",eid,reason="System: Original bytes requested")
             try:data=service.read_raw(c,item)
             except OSError:raise DomainError("RAW_UNAVAILABLE","Raw evidence unavailable",503)
             except (ValueError,KeyError,TypeError):raise DomainError("RAW_MODIFIED","Raw evidence wrapper is invalid",409)
@@ -602,14 +607,41 @@ def create_app(settings=None):
             else:c.execute(D.config.insert().values(id=key,**values))
         return {"version":version+1,"views":views}
 
-    @app.get("/api/v1/alerts")
-    def alert_list(order:str=Query('risk',pattern='^(risk|newest)$'),u=Depends(user)):
+    from . import login_alerts
+
+    @app.get("/api/v1/login-alert-policy")
+    def login_policy(u=Depends(user)):
         with service.db.read() as c:
-            scope=service.scope_evidence(u)
+            return login_alerts.policy(c)
+
+    @app.put("/api/v1/login-alert-policy")
+    def set_login_policy(body:dict,u=Depends(admin)):
+        settings = {k:body_integer(body,k,None) for k in ("attempts","minutes")}
+        if not 2 <= settings["attempts"] <= 100 or not 1 <= settings["minutes"] <= 1440:
+            raise DomainError("INVALID_INPUT","Use 2-100 attempts and 1-1440 minutes.",422)
+        with service.db.tx() as c:
+            key = login_alerts.POLICY
+            version = c.execute(select(D.config.c.version).where(D.config.c.id==key)).scalar()
+            values = dict(value=dumps(settings),version=(version or 0)+1,updated_at=now())
+            if version is None:
+                c.execute(D.config.insert().values(id=key,**values))
+            else:
+                c.execute(update(D.config).where(D.config.c.id==key).values(**values))
+            service.audit(c,u["id"],"LOGIN_ALERT_POLICY_UPDATED",key,details=settings)
+        return settings
+
+    @app.get("/api/v1/alerts")
+    def alert_list(limit:int=Query(200,ge=1,le=200),origin:str=Query("all",pattern="^(all|live|simulation|import|login)$"),order:str=Query('risk',pattern='^(risk|newest)$'),u=Depends(user)):
+        with service.db.read() as c:
+            scope=service.scope_evidence(u,ordered_page=True)
             query=select(D.alerts).join(D.evidence,D.evidence.c.id==D.alerts.c.evidence_id)
             if scope is not None:query=query.where(scope)
+            if origin != "all":
+                origins = ("live","simulation","import") if origin == "login" else (origin,)
+                rules = [f"{label.upper()}-{kind}FAILED-LOGIN/1.0" for label in origins for kind in ("","REPEATED-")]
+                query=query.where(D.alerts.c.rule_id.in_(rules))
             sort=D.alerts.c.created_at.desc() if order=='newest' else D.alerts.c.risk.desc()
-            result=rows(c,query.order_by(sort,D.alerts.c.id).limit(200))
+            result=rows(c,query.order_by(sort,D.alerts.c.id).limit(limit))
             for r in result:r["components"]=loads(r["components"],{})
             return result
 
@@ -681,7 +713,7 @@ def create_app(settings=None):
             if target:query=query.where(D.custody.c.target==target)
             result=rows(c,query)
             for r in result:r["envelope"]=loads(r["envelope"])
-            service.audit(c,u["id"],"CUSTODY_VIEW",target or "all");return result
+            service.audit(c,u["id"],"CUSTODY_VIEW",target or "all",reason="System: Custody trail requested");return result
 
     @app.get("/api/v1/checkpoints")
     def cp_list(u=Depends(user)):

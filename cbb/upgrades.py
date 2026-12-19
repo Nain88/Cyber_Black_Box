@@ -34,7 +34,7 @@ def register_upgrade_routes(app,service,user,admin,investigator):
     def live_events(source:str='',limit:int=Query(100,ge=1,le=200),u=Depends(user)):
         with service.db.tx() as c:
             query=select(D.evidence.c.id,D.evidence.c.sequence,D.evidence.c.source_type,D.evidence.c.event_type,D.evidence.c.received_at,D.evidence.c.occurred_at,D.evidence.c.severity,D.evidence.c.summary,D.evidence.c.envelope)
-            scope=service.scope_evidence(u)
+            scope=service.scope_evidence(u,ordered_page=True)
             if scope is not None:query=query.where(scope)
             if source:query=query.where(D.evidence.c.source_type==source)
             items=rows(c,query.order_by(D.evidence.c.sequence.desc()).limit(limit))
@@ -66,7 +66,7 @@ def register_upgrade_routes(app,service,user,admin,investigator):
             D.evidence.c.received_at >= start.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             D.evidence.c.received_at <= checked.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         )
-        scope = service.scope_evidence(u)
+        scope = service.scope_evidence(u,ordered_page=True)
         if scope is not None:
             query = query.where(scope)
         if source:
