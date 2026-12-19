@@ -165,6 +165,14 @@ def test_mega_expiry_tracks_only_new_verified_logs_and_preserves_case_holds(serv
             assert datetime.fromisoformat(item["expires_at"]) - datetime.fromisoformat(item["verified_at"]) == timedelta(days=5)
     with service.db.tx() as c:
         c.execute(update(D.cloud_log_retention).values(expires_at="2020-01-01T00:00:00.000Z"))
+    # Reset inventories may retain cloud objects without a local segment.
+    from cbb.cloud import due_logs
+    with service.db.tx() as c:
+        assert len(rows(c, due_logs(now()))) == 2
+        temporary = c.begin_nested()
+        c.execute(update(D.cloud_objects).values(source_id=uid()))
+        assert not rows(c, due_logs(now()))
+        temporary.rollback()
     service.maintenance()
     with service.db.read() as c:
         job = row(c, select(D.jobs).where(D.jobs.c.kind == "mega-log-expiry"))

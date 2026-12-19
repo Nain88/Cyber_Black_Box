@@ -95,6 +95,11 @@ def due_logs(cutoff):
         D.cloud_objects.c.provider == "mega", D.cloud_objects.c.state == "VERIFIED",
         D.cloud_objects.c.source_kind.in_(tuple(LOG_SUFFIXES)),
         D.cloud_log_retention.c.expires_at <= cutoff, D.cloud_log_retention.c.expired_at.is_(None),
+        # A lab reset can leave the remote copy as the only surviving copy.
+        select(D.segments.c.id).where(
+            D.segments.c.id == D.cloud_objects.c.source_id,
+            D.segments.c.closed.is_(True),
+        ).exists(),
         ~held_segment_query().where(D.evidence.c.segment_id == D.cloud_objects.c.source_id).exists(),
     )
 
