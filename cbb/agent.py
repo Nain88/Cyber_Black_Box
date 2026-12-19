@@ -428,6 +428,42 @@ class Agent:
         if errors:
             raise RuntimeError(" | ".join(errors))
 
+    def read_login_feed(self, path):
+        """Read the bounded Windows Security 4625 feed without broader Security access."""
+        import xml.etree.ElementTree as ET
+        if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+            raise ValueError("Windows 4625 feed missing or oversized")
+        feed = json.loads(path.read_text(encoding="utf-8-sig"))
+        if time.time() - path.stat().st_mtime > 180:
+            raise ValueError("Windows 4625 feed stale. Check the failed login task.")
+        key = "windows:Security:4625"
+        cursor = self.spool.get(key, {})
+        events = feed["events"]
+        if not isinstance(events, list) or len(events) > 512:
+            raise ValueError("Invalid Windows 4625 feed")
+        if not events:
+            return
+        if cursor and cursor["digest"] == sha(events[-1].encode()):
+            return
+        rows = []
+        for xml in events:
+            raw = xml.encode()
+            if len(raw)>MAX_EVENT or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+                raise ValueError("Invalid login XML")
+            system = ET.fromstring(raw).find("{*}System")
+            if (system is None or system.findtext("{*}EventID")!="4625"
+                    or system.findtext("{*}Channel")!="Security"
+                    or system.find("{*}Provider") is None
+                    or system.find("{*}Provider").get("Name")!="Microsoft-Windows-Security-Auditing"):
+                raise ValueError("Unexpected source in Windows 4625 feed")
+            rows.append((int(system.findtext("{*}EventRecordID")), raw, sha(raw)))
+        offset = next((i+1 for i,r in enumerate(rows) if r[2]==cursor.get("digest")),0)
+        if not offset and len(rows)==512:
+            log.warning("Windows 4625 feed at capacity. Earlier sign-in records may be missing.")
+        for record,raw,digest in rows[offset:]:
+            self.spool.enqueue(raw, "windows.event", "windows.event", "application/xml",
+                               cursor={"channel":"Security","record_id":str(record),"digest":digest},cursor_key=key)
+
     def read_windows_channel(self, channel):
         cursor_key = "windows:" + channel
         cursor = self.spool.get(cursor_key, {})
@@ -723,6 +759,10 @@ ConvertTo-Json -InputObject @{ reset_from = $resetFrom; events = $out } -Compres
                 backlog=self.spool.status()
                 if backlog['queued']<100 and backlog['awaiting_seal']<100:break
         operations = [("heartbeat", self.heartbeat), ("windows", self.windows_events), ("journal", self.linux_journal)]
+        if (os.name == "nt" and self.config.get("enable_events") and self.config.get("login_feed_4625")
+                and "Security" in self.config.get("allowed_channels", []) and "Security" not in self.configuration.get("channels", [])):
+            feed = Path(os.environ["ProgramData"]) / "CyberBlackBox-LoginFeed" / "failures.json"
+            operations.append(("security.4625", lambda: self.read_login_feed(feed)))
         from .firewall import tail_firewall
         for path in self.config.get('firewall_files', []):
             operations.append(('firewall:' + path, lambda p=path: tail_firewall(self, p)))

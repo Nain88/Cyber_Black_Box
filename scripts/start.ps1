@@ -53,6 +53,9 @@ print(json.loads(entry[0])['id'] if entry else '')
         $identity = $readIdentity | & $pythonExe - $localDb
         if ($LASTEXITCODE -eq 0 -and $running.deployment_id -eq $identity) {
             Write-Host "Cyber Black Box is already running. Opening $env:CBB_PUBLIC_URL"
+            if ($running.public_key -and (!$env:CBB_MODE -or $env:CBB_MODE -eq 'virtual') -and $env:CBB_CONTAINER -ne 'true') {
+                & $pythonExe -c 'import sys; from cbb.local_sensor import start_sensor; start_sensor(sys.argv[1], int(sys.argv[2]), sys.argv[3])' $Data $Port $running.public_key
+            }
             Start-Process "$env:CBB_PUBLIC_URL/#overview"
             exit 0
         }
@@ -68,29 +71,16 @@ if (Test-Path -LiteralPath $bootstrapPath) {
     Get-Content -LiteralPath $bootstrapPath
 }
 Write-Host "Open http://127.0.0.1:$Port . Keep this window open; Ctrl+C stops the server."
-$sensorProcess=$null
-# Only the local default deployment has this explicitly provisioned collector.
-if ($Data -eq 'data' -and $Port -eq 8765 -and (Test-Path -LiteralPath 'sensor-agent-data\agent.json')) {
-    $sensorConfig=Join-Path $projectRoot 'sensor-agent-data\agent.json'
-    $sensorStop=Join-Path (Split-Path $sensorConfig) ('stop-'+[guid]::NewGuid().ToString('N'))
-    $sensorProcess=Start-Process -FilePath $pythonExe -WindowStyle Hidden -WorkingDirectory $projectRoot -ArgumentList @('-m','cbb.agent','--config',('"'+$sensorConfig+'"'),'--stop-file',('"'+$sensorStop+'"'),'run') -PassThru
-}
-try {
-    $nativeConfig=Join-Path $projectRoot 'sensor-data\native-capture.json'
-    if ($sensorProcess -and (Test-Path -LiteralPath $nativeConfig)) {
-        $adapter=(Get-Content -Raw -LiteralPath $nativeConfig | ConvertFrom-Json).interface
-        if ($adapter -match '^[A-Za-z0-9 ._-]{1,100}$') {
-            $captureScript=Join-Path $PSScriptRoot 'start-suricata-windows.ps1'
-            Start-Process powershell.exe -WindowStyle Hidden -WorkingDirectory $projectRoot -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$captureScript+'"'),'-InterfaceAlias',('"'+$adapter+'"'),'-Seconds','900')
-            Write-Host "Starting a bounded 15-minute Suricata capture on $adapter. Check Live monitor for health."
-        }
-    }
-    & $pythonExe -m cbb.cli --data $Data serve --port $Port
-    $serverExit=$LASTEXITCODE
-} finally {
-    if ($sensorProcess -and -not $sensorProcess.HasExited) {
-        Set-Content -LiteralPath $sensorStop -Value 'stop'
-        if ($sensorProcess.WaitForExit(30000)) {Remove-Item -LiteralPath $sensorStop}
+# The native server owns the sensor lifecycle. Keep packet capture scoped
+# to the explicitly configured default project directory.
+$nativeConfig=Join-Path $projectRoot 'sensor-data\native-capture.json'
+if ($Data -eq 'data' -and $Port -eq 8765 -and (Test-Path -LiteralPath 'sensor-agent-data\agent.json') -and (Test-Path -LiteralPath $nativeConfig)) {
+    $adapter=(Get-Content -Raw -LiteralPath $nativeConfig | ConvertFrom-Json).interface
+    if ($adapter -match '^[A-Za-z0-9 ._-]{1,100}$') {
+        $captureScript=Join-Path $PSScriptRoot 'start-suricata-windows.ps1'
+        Start-Process powershell.exe -WindowStyle Hidden -WorkingDirectory $projectRoot -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$captureScript+'"'),'-InterfaceAlias',('"'+$adapter+'"'),'-Seconds','900')
+        Write-Host "Starting a bounded 15-minute Suricata capture on $adapter. Check Live monitor for health."
     }
 }
-exit $serverExit
+& $pythonExe -m cbb.cli --data $Data serve --port $Port
+exit $LASTEXITCODE
