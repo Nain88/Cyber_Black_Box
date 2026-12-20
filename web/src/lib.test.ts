@@ -104,3 +104,10 @@ it('ignores inherited keys in structured evidence',()=>{
  expect(pick({},'constructor')).toBeUndefined();
  expect(pick({constructor:'recorded'},'constructor')).toBe('recorded');
 });
+
+it('propagates an aborted response body rather than showing empty results',async()=>{
+ const abort=new DOMException('cancelled','AbortError');
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>{throw abort}}));
+ try {await expect(api('/overview')).rejects.toBe(abort)}
+ finally {vi.unstubAllGlobals()}
+});

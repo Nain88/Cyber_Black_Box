@@ -12,7 +12,10 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown,
     headers: { ...(body !== undefined && !(body instanceof FormData) ? {'Content-Type': 'application/json'} : {}), ...(method !== 'GET' ? {'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID()} : {}) },
     body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
   });
-  const json = await response.json().catch(() => ({}));
+  const json = await response.json().catch((error: unknown) => {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+    return {};
+  });
   if (!response.ok) {
     if (response.status === 401 && path !== '/auth/session') window.dispatchEvent(new Event('session-expired'));
     const detail = typeof json.detail === 'string' ? json.detail : Array.isArray(json.detail) ? json.detail.map((x: Row) => x.msg).join('; ') : 'Request could not be completed';
