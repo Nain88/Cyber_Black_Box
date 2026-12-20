@@ -90,7 +90,10 @@ export function StructuredView({value,raw=false,empty='No details recorded.'}:{v
 
 export function CopyButton({value,label='Copy'}:{value:string;label?:string}){const {notify}=useApp();return <button type="button" className="icon-button" title={label} aria-label={label} onClick={async e=>{e.stopPropagation();try{await navigator.clipboard.writeText(value);notify('Copied to clipboard')}catch{notify('Copy unavailable in this browser','error')}}}><Copy size={15}/></button>}
 export function Id({value}:{value:unknown}){return <span className="mono" title={String(value||'')}>{short(value)}</span>}
-export function Stamp({value}:{value:unknown}){return <time title={utc(value)}>{utc(value)}</time>}
+export function Stamp({value}:{value:unknown}){const label=utc(value);
+ if(label==='Unknown')return <span>Unknown</span>;
+ const date=new Date(typeof value==='number'?value*1000:String(value));
+ return <time dateTime={date.toISOString()} title={label}>{label}</time>}
 
 /** Notices: warnings and errors stay expanded. Long informational text collapses to
  *  its first sentence so it does not push content below the fold; nothing is removed. */

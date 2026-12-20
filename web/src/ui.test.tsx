@@ -1,7 +1,7 @@
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect} from 'vitest';
-import {CopyButton,Ctx,Tabs,type Context} from './ui';
+import {Stamp,CopyButton,Ctx,Tabs,type Context} from './ui';
 
 describe('shared keyboard and form controls',()=>{
  it('copying a value does not submit the surrounding form',()=>{
@@ -16,4 +16,11 @@ describe('shared keyboard and form controls',()=>{
   expect(html.match(/tabindex="-1"/g)).toHaveLength(2);
   expect(html).toMatch(/aria-selected="true" tabindex="0"[^>]*>Notes/);
  });
+});
+
+it('exposes the UTC instant for a displayed PKT timestamp',()=>{
+ const html=renderToStaticMarkup(<Stamp value={0}/>);
+ expect(html).toContain('1970-01-01T00:00:00.000Z');
+ expect(html).toContain('05:00:00');
+ expect(renderToStaticMarkup(<Stamp value={null}/>)).not.toContain('<time');
 });
