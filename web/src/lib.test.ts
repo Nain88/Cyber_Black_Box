@@ -111,3 +111,9 @@ it('propagates an aborted response body rather than showing empty results',async
  try {await expect(api('/overview')).rejects.toBe(abort)}
  finally {vi.unstubAllGlobals()}
 });
+
+it('retains HTTP metadata when a failed request returns JSON null',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response('null',{status:503,headers:{'X-Request-ID':'demo'}})));
+ try {await expect(api('/overview')).rejects.toMatchObject({status:503,requestId:'demo'})}
+ finally {vi.unstubAllGlobals()}
+});

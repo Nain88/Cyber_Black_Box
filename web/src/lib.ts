@@ -18,8 +18,10 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown,
   });
   if (!response.ok) {
     if (response.status === 401 && path !== '/auth/session') window.dispatchEvent(new Event('session-expired'));
-    const detail = typeof json.detail === 'string' ? json.detail : Array.isArray(json.detail) ? json.detail.map((x: Row) => x.msg).join('; ') : 'Request could not be completed';
-    throw new ApiError(detail, response.status, json.code, json.request_id || response.headers.get('X-Request-ID'));
+    const detail = (typeof json?.detail === 'string' ? json.detail :
+      Array.isArray(json?.detail) ? json.detail.map((x: Row) => x?.msg).filter(Boolean).join('; ') : '')
+      || 'Request could not be completed';
+    throw new ApiError(detail, response.status, json?.code, json?.request_id || response.headers.get('X-Request-ID'));
   }
   return json;
 }
