@@ -329,16 +329,15 @@ def create_app(settings=None):
     @app.get("/api/v1/overview")
     def overview(u=Depends(user)):
         with service.db.read() as c:
-            scope=service.scope_evidence(u);query=select(func.count()).select_from(D.evidence)
-            if scope is not None:query=query.where(scope)
-            count=c.execute(query).scalar()
-            pending=c.execute(select(func.count()).select_from(D.receipts).where(D.receipts.c.state=="STAGED")).scalar()
+            scope=service.scope_evidence(u)
             health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state))
             case_query=select(func.count()).select_from(D.cases).where(or_(D.cases.c.owner_id==u["id"],D.cases.c.id.in_(select(D.case_members.c.case_id).where(D.case_members.c.user_id==u["id"]))))
             case_count=c.execute(case_query).scalar()
             latest=row(c,select(D.checkpoints.c.id,D.checkpoints.c.created_at).order_by(D.checkpoints.c.sequence.desc()).limit(1))
             groups=rows(c,select(D.evidence.c.source_type,func.count().label("count")).where(scope if scope is not None else True).group_by(D.evidence.c.source_type))
             receipts=rows(c,select(D.receipts.c.state,func.count().label("count")).group_by(D.receipts.c.state))
+            count=sum(group["count"] for group in groups)
+            pending=sum(r["count"] for r in receipts if r["state"]=="STAGED")
             verification=row(c,select(D.verifications).order_by(D.verifications.c.created_at.desc()).limit(1))
         disk=shutil.disk_usage(service.root)
         return {"evidence":count,"pending":pending,"cases":case_count,"collectors":health,"sources":groups,"receipts":receipts,"checkpoint":latest,"verification":loads(verification["result"]) if verification else None,"disk":{"free":disk.free,"total":disk.total},"worker":worker_errors,"mode":service.settings.mode,"witness_configured":bool(service.settings.witness_url),"witness_independent":service.settings.witness_independent}

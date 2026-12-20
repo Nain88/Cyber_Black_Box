@@ -148,3 +148,9 @@ def test_duplicate_json_guard_covers_all_json_media_types(app_client, content_ty
     response = c.post("/api/v1/cases", content='{"title":"First title","title":"Second title"}', headers=headers)
     assert response.status_code == 400
     assert len(c.get("/api/v1/cases").json()) == 1
+
+def test_overview_counts_agree_with_breakdowns(app_client):
+    _, client = app_client
+    view = client.get("/api/v1/overview").json()
+    assert view["evidence"] == sum(r["count"] for r in view["sources"])
+    assert view["pending"] == sum(r["count"] for r in view["receipts"] if r["state"] == "STAGED")
