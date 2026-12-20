@@ -79,3 +79,7 @@ it('shows an empty input for an unparseable source time',()=>{
  expect(pakistanInput('missing')).toBe('');
  expect(pakistanInput('')).toBe('');
 });
+
+it('handles an instant outside the displayable range after adding the PKT offset',()=>{
+ expect(utc(8640000000000)).toBe('Unknown');
+});

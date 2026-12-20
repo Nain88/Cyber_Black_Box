@@ -37,6 +37,7 @@ export function utc(value: unknown): string {
   const instant = new Date(typeof value === 'number' ? value * 1000 : String(value));
   if (!Number.isFinite(instant.getTime())) return 'Unknown';
   const pakistan = new Date(instant.getTime() + 5 * 3600000);
+  if (!Number.isFinite(pakistan.getTime())) return 'Unknown';
   return pakistan.toISOString().replace('T',' ').replace('.000','').replace('Z',' UTC+05:00');
 }
 export function routeQuery(path: string, values: Row) { const q = new URLSearchParams(); for (const [k,v] of Object.entries(values)) if (v !== '' && v != null) q.set(k,String(v)); return path + (q.size ? '?' + q.toString() : ''); }
