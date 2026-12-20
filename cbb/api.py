@@ -341,7 +341,9 @@ def create_app(settings=None):
     def overview(u=Depends(user)):
         with service.db.read() as c:
             scope=service.scope_evidence(u)
-            health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state))
+            health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state,
+                (D.assets.c.os == "offline-import").label("offline_import")
+            ).outerjoin(D.assets, D.assets.c.id == D.collectors.c.asset_id))
             sampled_at = time.time()
             for collector in health:
                 collector["online"] = heartbeat_online(collector, sampled_at)
