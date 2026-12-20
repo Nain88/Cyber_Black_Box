@@ -187,3 +187,18 @@ def test_queued_export_rechecks_authorization(service, revocation, monkeypatch):
     monkeypatch.setattr(service, "make_export", forbidden)
     with pytest.raises(DomainError):
         service.run_job({"id":uid(), "kind":"export", "actor_id":actor, "case_id":cid, "payload":json.dumps({"evidence_ids":[eid],"case_version":1})})
+
+def test_verify_exposes_partial_progress_before_completion(service):
+    ingest(service, 3)
+    service.checkpoint()
+    with service.db.tx() as c:
+        jid = service.create_job(c, "verify", "tester", {})
+        c.execute(D.jobs.update().where(D.jobs.c.id == jid).values(state="RUNNING"))
+    observed = []
+    def sample():
+        with service.db.read() as c:
+            observed.append(c.scalar(select(D.jobs.c.progress).where(D.jobs.c.id == jid)))
+    result = service.verify(check_budget=sample, job_id=jid)
+    assert result["status"] == "VALID"
+    assert observed == sorted(observed)
+    assert 0 < max(observed) < 100
