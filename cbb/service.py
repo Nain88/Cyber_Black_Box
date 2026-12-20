@@ -266,7 +266,7 @@ class Service:
                 failures.append({"code":"DEPLOYMENT_MISMATCH","target":"checkpoint"})
             for purpose,table,hash_col in (("evidence",D.evidence,"record_hash"),("custody",D.custody,"entry_hash")):
                 chain=self.chain(c,purpose);previous=chain["genesis"];expected=1;heads={0:previous}
-                for item in rows(c,select(table).order_by(table.c.sequence)):
+                for item in c.execute(select(table).order_by(table.c.sequence)).mappings():
                     check_budget()
                     if item["sequence"]!=expected:failures.append({"code":"MISSING_RECORD","target":purpose,"sequence":expected})
                     if item["previous_hash"]!=previous:failures.append({"code":"BROKEN_LINK","target":item["id"]})
