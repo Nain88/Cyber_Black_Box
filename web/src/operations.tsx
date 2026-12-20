@@ -18,7 +18,10 @@ function CollectorCoverage({item}: {item: Row}) {
  return <details><summary>{spool ?
    <>{spool.queued??'—'} queued / {spool.awaiting_seal??'—'} awaiting seal / {spool.blocked??'—'} blocked / {spool.quarantined??'—'} quarantined</>
    : 'No queue report yet'}</summary>
- <p>{next}</p><p>Spool disk use: {bytes(health.spool?.allocated_bytes)}</p>
+ <p>{next}</p><p>Spool disk use: {bytes(spool?.allocated_bytes)}</p>
+ {spool && <p>Stored data: {bytes(spool.bytes)} of {bytes(spool.max_bytes)}</p>}
+ {spool?.max_bytes>0 && spool.bytes >= 0.9*spool.max_bytes &&
+   <p role="alert">Spool at 90% or more. Check delivery and available disk space.</p>}
  {(item.sources||[]).map((source:Row)=><p key={source.source_type}>{source.source_type}: <Stamp value={source.last_received}/></p>)}
  {inputs.map((input:Row,index:number)=><p key={index}>{input.path}: {input.state}{input.sensor?.fresh?' · '+input.sensor.state:''}</p>)}
  </details>;
