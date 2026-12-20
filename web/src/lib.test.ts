@@ -74,3 +74,8 @@ it('rejects blank, negative and non-scalar storage sizes',()=>{
  for(const size of [' ', -1, false, []]) expect(bytes(size)).toBe('Unknown');
  expect(bytes('1024')).toBe('1.0 KiB');
 });
+
+it('shows an empty input for an unparseable source time',()=>{
+ expect(pakistanInput('missing')).toBe('');
+ expect(pakistanInput('')).toBe('');
+});

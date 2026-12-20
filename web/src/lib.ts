@@ -26,7 +26,8 @@ export function short(value: unknown, length = 12) { const s = String(value === 
 export function bytes(value: unknown): string { const n = Number(value); if (!Number.isFinite(n) || n < 0 || (typeof value !== 'number' && typeof value !== 'string') || !String(value).trim()) return 'Unknown'; if (n < 1024) return `${n} B`; const unit = Math.min(4,Math.floor(Math.log(n)/Math.log(1024))); return `${(n/1024**unit).toFixed(1)} ${['B','KiB','MiB','GiB','TiB'][unit]}`; }
 // Presentation uses Pakistan Standard Time. API values and signed bytes stay in UTC.
 export function pakistanInput(value: string): string {
-  return value ? utc(value).slice(0,16).replace(' ', 'T') : '';
+  const label = utc(value);
+  return label === 'Unknown' ? '' : label.slice(0,16).replace(' ', 'T');
 }
 export function toUtcIso(value: string): string {
   return value ? new Date(value + '+05:00').toISOString() : '';
