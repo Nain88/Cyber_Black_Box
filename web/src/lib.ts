@@ -63,7 +63,7 @@ export function severityLabel(value: unknown): string { if(typeof value!=='strin
 /** Safe property access for loosely typed API documents. */
 export function pick<T = any>(value: unknown, ...path: (string|number)[]): T | undefined {
   let cur: any = value;
-  for (const key of path) { if (cur == null || typeof cur !== 'object') return undefined; cur = cur[key]; }
+  for (const key of path) { if (cur == null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur,key)) return undefined; cur = cur[key]; }
   return cur as T;
 }
 export function asArray<T = any>(value: unknown): T[] { return Array.isArray(value) ? value as T[] : []; }

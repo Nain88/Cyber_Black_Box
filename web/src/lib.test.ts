@@ -99,3 +99,8 @@ it('does not turn booleans or arrays into severity levels',()=>{
  expect(severityLabel([5])).toBe('Unknown');
  expect(severityLabel('5')).toBe('Critical');
 });
+
+it('ignores inherited keys in structured evidence',()=>{
+ expect(pick({},'constructor')).toBeUndefined();
+ expect(pick({constructor:'recorded'},'constructor')).toBe('recorded');
+});
