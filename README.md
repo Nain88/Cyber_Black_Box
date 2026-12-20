@@ -123,3 +123,7 @@ This is an implemented FYP software project, not a certification of production r
 ## October 30 integration upgrade
 
 Read [INTEGRATIONS-GUIDE.md](docs/INTEGRATIONS-GUIDE.md) for step-by-step MEGA login, WSL Suricata setup, a real harmless HTTP marker scenario, AI review and signed DOCX/PDF reports. [UPGRADE-AUDIT.md](docs/UPGRADE-AUDIT.md) distinguishes tested local behavior from environment acceptance still pending. The original architecture documents remain design references; this guide records the implemented changes.
+
+## Operator checks
+
+- [Check collector availability and delivery](docs/collector-readiness.md)
