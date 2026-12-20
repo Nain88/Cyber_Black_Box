@@ -472,7 +472,7 @@ def create_app(settings=None):
     def detail(eid:str,u=Depends(user)):
         with service.db.tx() as c:
             item=service.visible_evidence(c,u,eid);item["envelope"]=loads(item["envelope"])
-            service.audit(c,u["id"],"EVIDENCE_VIEW",eid)
+            service.audit(c,u["id"],"EVIDENCE_VIEW",eid,reason="System: Evidence details requested")
             return item
 
     @app.get("/api/v1/evidence/{eid}/raw")
@@ -480,7 +480,7 @@ def create_app(settings=None):
         with service.db.tx() as c:
             item=service.visible_evidence(c,u,eid)
             if u["role"]=="auditor":raise DomainError("FORBIDDEN","Auditor cannot download raw evidence",403)
-            service.audit(c,u["id"],"RAW_ACCESS",eid)
+            service.audit(c,u["id"],"RAW_ACCESS",eid,reason="System: Original bytes requested")
             try:data=service.read_raw(c,item)
             except OSError:raise DomainError("RAW_UNAVAILABLE","Raw evidence unavailable",503)
             except (ValueError,KeyError,TypeError):raise DomainError("RAW_MODIFIED","Raw evidence wrapper is invalid",409)
@@ -678,7 +678,7 @@ def create_app(settings=None):
             if target:query=query.where(D.custody.c.target==target)
             result=rows(c,query)
             for r in result:r["envelope"]=loads(r["envelope"])
-            service.audit(c,u["id"],"CUSTODY_VIEW",target or "all");return result
+            service.audit(c,u["id"],"CUSTODY_VIEW",target or "all",reason="System: Custody trail requested");return result
 
     @app.get("/api/v1/checkpoints")
     def cp_list(u=Depends(user)):
