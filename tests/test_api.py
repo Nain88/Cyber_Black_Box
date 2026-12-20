@@ -154,3 +154,16 @@ def test_overview_counts_agree_with_breakdowns(app_client):
     view = client.get("/api/v1/overview").json()
     assert view["evidence"] == sum(r["count"] for r in view["sources"])
     assert view["pending"] == sum(r["count"] for r in view["receipts"] if r["state"] == "STAGED")
+
+@pytest.mark.parametrize("age,expected", [(-1,False),(0,True),(89.99,True),(90,False)])
+def test_heartbeat_window(age, expected):
+    from cbb.api import heartbeat_online
+    row = {"state":"ACTIVE", "last_heartbeat":"1970-01-01T05:00:00+05:00"}
+    assert heartbeat_online(row, age) is expected
+    assert not heartbeat_online(dict(row, state="REVOKED"), age)
+
+
+@pytest.mark.parametrize("stamp", [None, "", "bad", "2026-01-01T00:00:00", 1])
+def test_unusable_heartbeat_is_offline(stamp):
+    from cbb.api import heartbeat_online
+    assert not heartbeat_online({"state":"ACTIVE","last_heartbeat":stamp}, 0)
