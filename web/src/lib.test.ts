@@ -69,3 +69,8 @@ it('distinguishes a zero sequence from a missing ID',()=>{
  expect(short('')).toBe('—');
  expect(short(null)).toBe('—');
 });
+
+it('rejects blank, negative and non-scalar storage sizes',()=>{
+ for(const size of [' ', -1, false, []]) expect(bytes(size)).toBe('Unknown');
+ expect(bytes('1024')).toBe('1.0 KiB');
+});

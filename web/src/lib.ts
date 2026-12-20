@@ -23,7 +23,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown,
 export function parseJson(value: unknown, fallback: any = {}) { if (typeof value !== 'string') return value ?? fallback; try { return JSON.parse(value); } catch { return fallback; } }
 export function pretty(value: unknown) { return JSON.stringify(value, null, 2); }
 export function short(value: unknown, length = 12) { const s = String(value === '' ? '—' : value ?? '—'); return s.length > length ? s.slice(0,length) + '…' : s; }
-export function bytes(value: unknown): string { const n = Number(value); if (!Number.isFinite(n) || value == null) return 'Unknown'; if (n < 1024) return `${n} B`; const unit = Math.min(4,Math.floor(Math.log(n)/Math.log(1024))); return `${(n/1024**unit).toFixed(1)} ${['B','KiB','MiB','GiB','TiB'][unit]}`; }
+export function bytes(value: unknown): string { const n = Number(value); if (!Number.isFinite(n) || n < 0 || (typeof value !== 'number' && typeof value !== 'string') || !String(value).trim()) return 'Unknown'; if (n < 1024) return `${n} B`; const unit = Math.min(4,Math.floor(Math.log(n)/Math.log(1024))); return `${(n/1024**unit).toFixed(1)} ${['B','KiB','MiB','GiB','TiB'][unit]}`; }
 // Presentation uses Pakistan Standard Time. API values and signed bytes stay in UTC.
 export function pakistanInput(value: string): string {
   return value ? utc(value).slice(0,16).replace(' ', 'T') : '';
