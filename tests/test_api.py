@@ -167,3 +167,12 @@ def test_heartbeat_window(age, expected):
 def test_unusable_heartbeat_is_offline(stamp):
     from cbb.api import heartbeat_online
     assert not heartbeat_online({"state":"ACTIVE","last_heartbeat":stamp}, 0)
+
+def test_overview_marks_offline_import_without_returning_secrets(app_client):
+    from cbb.integrations import imported_collector
+    app, client = app_client
+    entry = imported_collector(app.state.service, "operator", "demo", "sample", "a"*64)
+    summary = client.get("/api/v1/overview").json()["collectors"]
+    item = next(r for r in summary if r["id"] == entry["id"])
+    assert item["offline_import"] is True and item["online"] is False
+    assert not {"health", "configuration", "token_hash"} & item.keys()
