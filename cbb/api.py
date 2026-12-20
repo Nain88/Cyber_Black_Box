@@ -57,6 +57,17 @@ def case_text(values):
             values[name] = value
 
 
+def heartbeat_online(collector, at):
+    stamp = collector.get("last_heartbeat")
+    if collector.get("state") != "ACTIVE" or not isinstance(stamp, str):
+        return False
+    try:
+        seen = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return seen.tzinfo is not None and 0 <= at - seen.timestamp() < 90
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
 def create_app(settings=None):
     service=Service(settings)
     from .lab import LabManager
@@ -331,6 +342,9 @@ def create_app(settings=None):
         with service.db.read() as c:
             scope=service.scope_evidence(u)
             health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state))
+            sampled_at = time.time()
+            for collector in health:
+                collector["online"] = heartbeat_online(collector, sampled_at)
             case_query=select(func.count()).select_from(D.cases).where(or_(D.cases.c.owner_id==u["id"],D.cases.c.id.in_(select(D.case_members.c.case_id).where(D.case_members.c.user_id==u["id"]))))
             case_count=c.execute(case_query).scalar()
             latest=row(c,select(D.checkpoints.c.id,D.checkpoints.c.created_at).order_by(D.checkpoints.c.sequence.desc()).limit(1))
@@ -369,7 +383,7 @@ def create_app(settings=None):
             for r in result:
                 r["sources"] = sources.get(r["id"], [])
                 r.pop("token_hash",None);r["health"]=loads(r["health"],{});r["configuration"]=loads(r["configuration"],{})
-                r["online"]=bool(r["state"]=="ACTIVE" and r["last_heartbeat"] and 0<=time.time()-datetime.fromisoformat(r["last_heartbeat"].replace("Z","+00:00")).timestamp()<90)
+                r["online"]=heartbeat_online(r, time.time())
             return result
 
     @app.post("/api/v1/collectors/{collector_id}/revoke")
