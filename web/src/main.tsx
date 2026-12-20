@@ -121,7 +121,7 @@ function Overview(){
  const verification=d?.verification;const vStatus=verification?.status;
  const kpis:[LucideIcon,string,ReactNode,string,string,string][]=[
   [FileCheck2,'Sealed evidence',d?.evidence?.toLocaleString(),'Immutable records','evidence',''],
-  [Bell,'Open alerts',alerts.data?openAlerts:undefined,alertRows.length+' findings in total','alerts',openAlerts?'warn':'ok'],
+  [Bell,'Open alerts',alerts.data?openAlerts:undefined,alertRows.length+' findings loaded (max 200)','alerts',openAlerts?'warn':'ok'],
   [FolderOpen,'Assigned cases',d?.cases,`${d?.pending??'—'} receipts awaiting sealing`,'cases',''],
   [Monitor,'Live endpoints online',online==null?undefined:`${online} / ${collectors.length}`,'Heartbeat within 90 seconds','collectors',online && online===collectors.length?'ok':'warn'],
  ];
@@ -146,7 +146,7 @@ function Overview(){
      <State state={alerts}><Table rows={alertRows.slice(0,6)} onRow={r=>go(routeQuery('alerts',{id:r.id}))} columns={[{label:'Finding',render:r=><div className="table-title"><strong>{r.rule_id}</strong><small>{r.explanation}</small></div>},{label:'Severity',render:r=><Severity value={r.severity}/>},{label:'Risk',render:r=><span className={'risk-value'+(Number(r.risk)>70?' high-risk':'')}>{Number(r.risk).toFixed(1)}</span>},{label:'Status',render:r=><Badge>{r.status}</Badge>}]} empty="No findings yet. Rules run automatically as evidence is sealed."/></State>
     </Panel>
     <div>
-     <Panel title="Alerts by severity" subtitle="All findings in your scope"><div className="chart"><div className="donut-wrap"><Donut data={bySeverity.map((v,i)=>({label:severityLabels[i],value:v,color:sevColors[i]}))} caption="ALERTS"/><div className="chart-legend" style={{flexDirection:'column'}}>{bySeverity.map((v,i)=>v>0&&<span key={i}><i style={{background:sevColors[i]}}/>{severityLabels[i]} · {v}</span>).reverse()}{!alertRows.length&&<span>No alerts recorded</span>}</div></div></div></Panel>
+     <Panel title="Alerts by severity" subtitle="Up to 200 highest-risk findings in your scope"><div className="chart"><div className="donut-wrap"><Donut data={bySeverity.map((v,i)=>({label:severityLabels[i],value:v,color:sevColors[i]}))} caption="ALERTS"/><div className="chart-legend" style={{flexDirection:'column'}}>{bySeverity.map((v,i)=>v>0&&<span key={i}><i style={{background:sevColors[i]}}/>{severityLabels[i]} · {v}</span>).reverse()}{!alertRows.length&&<span>No alerts recorded</span>}</div></div></div></Panel>
      <Panel title="Recent cases" actions={<button className="text-button" onClick={()=>go('cases')}>View all <ArrowRight size={14}/></button>}><State state={cases}><div className="case-list">{(cases.data||[]).slice(0,4).map(c=><button key={c.id} onClick={()=>go(routeQuery('cases',{id:c.id}))}><span className="case-icon"><FolderOpen size={18}/></span><span><b>{c.title}</b><small>{c.status} · v{c.version} · {c.hold?'Retention hold':'No hold'}</small></span><ChevronRight size={16}/></button>)}</div>{!cases.data?.length&&<Empty description="Create a case to organize evidence, notes and reports."/>}</State></Panel>
     </div>
    </div>
