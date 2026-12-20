@@ -72,7 +72,8 @@ export function asArray<T = any>(value: unknown): T[] { return Array.isArray(val
 export function isOnline(c: Row): boolean {
   if (typeof c.online === 'boolean') return c.online && c.state === 'ACTIVE';
   const t = Date.parse(c.last_heartbeat || '');
-  return c.state === 'ACTIVE' && Number.isFinite(t) && Date.now() - t < 90000;
+  const age = Date.now() - t;
+  return c.state === 'ACTIVE' && age >= 0 && age < 90000;
 }
 
 export function hashPath(page: string, values: Row = {}): string { return routeQuery(page, values); }

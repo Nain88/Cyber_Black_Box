@@ -83,3 +83,13 @@ it('shows an empty input for an unparseable source time',()=>{
 it('handles an instant outside the displayable range after adding the PKT offset',()=>{
  expect(utc(8640000000000)).toBe('Unknown');
 });
+
+it('rejects future heartbeats and expires the fallback at exactly 90 seconds',()=>{
+ const clock=vi.spyOn(Date,'now').mockReturnValue(100000);
+ try {
+  const online=(t:number)=>isOnline({state:'ACTIVE',last_heartbeat:new Date(t).toISOString()});
+  expect(online(100001)).toBe(false);
+  expect(online(10001)).toBe(true);
+  expect(online(10000)).toBe(false);
+ } finally {clock.mockRestore()}
+});
