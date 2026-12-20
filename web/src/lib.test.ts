@@ -1,5 +1,5 @@
 import {describe,it,expect,vi,afterEach} from 'vitest';
-import {pakistanInput,toUtcIso,api,bytes,utc,routeQuery,parseJson,caseLabel,statusTone,severityLabel,pick,asArray,isOnline,isImport,isLiveEndpoint} from './lib';
+import {pakistanInput,toUtcIso,api,short,bytes,utc,routeQuery,parseJson,caseLabel,statusTone,severityLabel,pick,asArray,isOnline,isImport,isLiveEndpoint} from './lib';
 describe('evidence display helpers',()=>{
  it('round trips a Pakistan midnight boundary without changing the instant',()=>{
    expect(pakistanInput('2026-12-14T19:05:00Z')).toBe('2026-12-15T00:05');
@@ -62,4 +62,10 @@ it('uses explicit import metadata rather than an endpoint name',()=>{
   expect(isImport({health:{kind:'offline-import'}})).toBe(true);
   expect(isLiveEndpoint({...active,offline_import:true})).toBe(false);
   expect(isLiveEndpoint({state:'REVOKED'})).toBe(false);
+});
+
+it('distinguishes a zero sequence from a missing ID',()=>{
+ expect(short(0)).toBe('0');
+ expect(short('')).toBe('—');
+ expect(short(null)).toBe('—');
 });
