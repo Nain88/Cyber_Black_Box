@@ -2,7 +2,7 @@ import {MotionControl,SignalLines} from './motion';
 import React, {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ArrowRight, Bell, BookOpen, Boxes, BrainCircuit, CheckCircle2, ChevronDown, ChevronRight, Clock3, Cloud, Cpu, FileCheck2, FileSearch, FileText, Fingerprint, FlaskConical, FolderOpen, HardDriveDownload, History, LayoutDashboard, Link2, ListChecks, LoaderCircle, LockKeyhole, LogOut, Menu, Monitor, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Sun, Users, Wrench, X, type LucideIcon} from 'lucide-react';
-import {api, labPageUrl, pakistanInput, toUtcIso, setCsrf, type Row, bytes, utc, short, routeQuery, asArray, isOnline, severityLabels} from './lib';
+import {api, labPageUrl, pakistanInput, toUtcIso, setCsrf, type Row, bytes, utc, short, routeQuery, asArray, isLiveEndpoint, isOnline, severityLabels} from './lib';
 import './theme.css';
 import {AttackLab} from './lab';
 import {GettingStarted} from './guide';
@@ -114,7 +114,7 @@ const sevColors=['var(--sev-0)','var(--sev-1)','var(--sev-2)','var(--sev-3)','va
 function Overview(){
  const {go}=useApp();const [paused,setPaused]=useState(false);
  const state=useData('/overview',paused?0:10000);const alerts=useData<Row[]>('/alerts',paused?0:15000);const cases=useData<Row[]>('/cases',paused?0:15000);
- const d=state.data;const collectors=asArray<Row>(d?.collectors);const online=d?collectors.filter(isOnline).length:undefined;
+ const d=state.data;const collectors=asArray<Row>(d?.collectors).filter(isLiveEndpoint);const online=d?collectors.filter(isOnline).length:undefined;
  const sourceRows=asArray<Row>(d?.sources).slice().sort((a,b)=>b.count-a.count);
  const alertRows=alerts.data||[];const openAlerts=alertRows.filter(a=>['NEW','ACKNOWLEDGED','INVESTIGATING'].includes(a.status)).length;
  const bySeverity=useMemo(()=>{const counts=[0,0,0,0,0,0];for(const a of alertRows){const s=Number(a.severity);counts[s>=0&&s<=5?s:0]++}return counts},[alertRows]);
@@ -123,7 +123,7 @@ function Overview(){
   [FileCheck2,'Sealed evidence',d?.evidence?.toLocaleString(),'Immutable records','evidence',''],
   [Bell,'Open alerts',alerts.data?openAlerts:undefined,alertRows.length+' findings in total','alerts',openAlerts?'warn':'ok'],
   [FolderOpen,'Assigned cases',d?.cases,`${d?.pending??'—'} receipts awaiting sealing`,'cases',''],
-  [Monitor,'Collectors online',online==null?undefined:`${online} / ${collectors.length}`,'Heartbeat within 90 seconds','collectors',online&&online>0?'ok':'warn'],
+  [Monitor,'Live endpoints online',online==null?undefined:`${online} / ${collectors.length}`,'Heartbeat within 90 seconds','collectors',online && online===collectors.length?'ok':'warn'],
  ];
  return <><SignalBanner/>
   <PageHead eyebrow="Workspace" title="Security overview" description="Collection, preservation and case activity across your authorized scope." actions={<><button className="secondary" onClick={()=>setPaused(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>} {paused?'Resume':'Pause live'}</button><button className="primary" onClick={()=>{state.reload();alerts.reload();cases.reload()}}><RefreshCw size={16} className={state.loading?'spin':''}/> Refresh</button></>}/>
