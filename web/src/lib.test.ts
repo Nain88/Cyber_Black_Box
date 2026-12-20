@@ -1,5 +1,5 @@
 import {describe,it,expect,vi,afterEach} from 'vitest';
-import {pakistanInput,toUtcIso,api,bytes,utc,routeQuery,parseJson,caseLabel,statusTone,severityLabel,pick,asArray,isOnline} from './lib';
+import {pakistanInput,toUtcIso,api,bytes,utc,routeQuery,parseJson,caseLabel,statusTone,severityLabel,pick,asArray,isOnline,isImport,isLiveEndpoint} from './lib';
 describe('evidence display helpers',()=>{
  it('round trips a Pakistan midnight boundary without changing the instant',()=>{
    expect(pakistanInput('2026-12-14T19:05:00Z')).toBe('2026-12-15T00:05');
@@ -54,4 +54,12 @@ describe('cancelled workspace requests',()=>{
   await rejected;
   expect(fetchMock).toHaveBeenCalledWith('/api/v1/cases/first',expect.objectContaining({signal:controller.signal,credentials:'same-origin'}));
  });
+});
+
+it('uses explicit import metadata rather than an endpoint name',()=>{
+  const active={state:'ACTIVE'};
+  expect(isLiveEndpoint({...active,name:'Offline import: workstation'})).toBe(true);
+  expect(isImport({health:{kind:'offline-import'}})).toBe(true);
+  expect(isLiveEndpoint({...active,offline_import:true})).toBe(false);
+  expect(isLiveEndpoint({state:'REVOKED'})).toBe(false);
 });

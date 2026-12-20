@@ -74,3 +74,10 @@ export function isOnline(c: Row): boolean {
 }
 
 export function hashPath(page: string, values: Row = {}): string { return routeQuery(page, values); }
+
+export function isImport(c: Row): boolean {
+  return c.offline_import === true || c.health?.kind === 'offline-import';
+}
+export function isLiveEndpoint(c: Row): boolean {
+  return c.state === 'ACTIVE' && !isImport(c);
+}
