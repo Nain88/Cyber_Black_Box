@@ -131,3 +131,5 @@ Read [INTEGRATIONS-GUIDE.md](docs/INTEGRATIONS-GUIDE.md) for step-by-step MEGA l
 - [Trace an alert to its evidence](docs/alert-review.md)
 
 - [Reproduce the custody trail for a raw download](docs/custody-review.md)
+
+- [Read verification progress and assurance](docs/verification-results.md)
