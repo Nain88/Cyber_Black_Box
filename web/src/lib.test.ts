@@ -93,3 +93,9 @@ it('rejects future heartbeats and expires the fallback at exactly 90 seconds',()
   expect(online(10000)).toBe(false);
  } finally {clock.mockRestore()}
 });
+
+it('does not turn booleans or arrays into severity levels',()=>{
+ expect(severityLabel(true)).toBe('Unknown');
+ expect(severityLabel([5])).toBe('Unknown');
+ expect(severityLabel('5')).toBe('Critical');
+});

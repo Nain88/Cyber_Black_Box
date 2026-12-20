@@ -58,7 +58,7 @@ export function statusTone(value: string): string {
 
 /** Evidence severity scale used by the backend parser: 0 unknown, 1 informational … 5 critical. */
 export const severityLabels = ['Unknown','Informational','Low','Medium','High','Critical'];
-export function severityLabel(value: unknown): string { const n = Number(value); return Number.isInteger(n) && n >= 0 && n <= 5 ? severityLabels[n] : 'Unknown'; }
+export function severityLabel(value: unknown): string { if(typeof value!=='string' && typeof value!=='number') return 'Unknown'; const n = Number(value); return Number.isInteger(n) && n >= 0 && n <= 5 ? severityLabels[n] : 'Unknown'; }
 
 /** Safe property access for loosely typed API documents. */
 export function pick<T = any>(value: unknown, ...path: (string|number)[]): T | undefined {
