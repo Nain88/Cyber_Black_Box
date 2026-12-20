@@ -13,12 +13,14 @@ function CollectorCoverage({item}: {item: Row}) {
  const inputs=[...(health.network_inputs||[]),...(health.firewall_inputs||[]),...(health.zeek_inputs||[])];
  if(isImport(item)) return <span>Imported evidence. No heartbeat expected.</span>;
  if(item.state==='REVOKED') return <span>Access revoked. Previous evidence remains available.</span>;
- const next=!item.online?'Check the collector service and connection.':health.spool?.blocked||health.spool?.quarantined?'Review blocked or quarantined records.':inputs.some((input:Row)=>input.state!=='READABLE')?'Check the input path and read permissions.':inputs.some((input:Row)=>input.sensor&&(!input.sensor.fresh||input.sensor.state!=='RUNNING'))?'Check or restart the capture process.':!item.sources?.length?'Enable a source and generate a test event.':'Open the latest evidence to confirm coverage.';
+ const next=!item.online?'Check the collector service and connection.':health.spool?.blocked||health.spool?.quarantined?'Review blocked or quarantined records.':inputs.some((input:Row)=>input.state!=='READABLE')?'Check the input path and read permissions.':inputs.some((input:Row)=>input.sensor&&(!input.sensor.fresh||input.sensor.state!=='RUNNING'))?'Check or restart the capture process.':!item.sources?.length?'Check source configuration and case access.':'Open the latest evidence to confirm coverage.';
  const spool=health.spool;
  return <details><summary>{spool ?
    <>{spool.queued??'—'} queued / {spool.awaiting_seal??'—'} awaiting seal / {spool.blocked??'—'} blocked / {spool.quarantined??'—'} quarantined</>
    : 'No queue report yet'}</summary>
- <p>{next}</p><p>Spool disk use: {bytes(spool?.allocated_bytes)}</p>
+ <p>{next}</p>
+ {!item.sources?.length && <p>No received events visible in your scope.</p>}
+ {item.sources?.length>0 && <strong>Last server receipt by source (PKT)</strong>}<p>Spool disk use: {bytes(spool?.allocated_bytes)}</p>
  {spool && <p>Stored data: {bytes(spool.bytes)} of {bytes(spool.max_bytes)}</p>}
  {spool?.max_bytes>0 && spool.bytes >= 0.9*spool.max_bytes &&
    <p role="alert">Spool at 90% or more. Check delivery and available disk space.</p>}
