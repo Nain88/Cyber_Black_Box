@@ -127,3 +127,5 @@ Read [INTEGRATIONS-GUIDE.md](docs/INTEGRATIONS-GUIDE.md) for step-by-step MEGA l
 ## Operator checks
 
 - [Check collector availability and delivery](docs/collector-readiness.md)
+
+- [Trace an alert to its evidence](docs/alert-review.md)
