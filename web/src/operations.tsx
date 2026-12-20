@@ -14,7 +14,10 @@ function CollectorCoverage({item}: {item: Row}) {
  if(isImport(item)) return <span>Imported evidence. No heartbeat expected.</span>;
  if(item.state==='REVOKED') return <span>Access revoked. Previous evidence remains available.</span>;
  const next=!item.online?'Check the collector service and connection.':health.spool?.blocked||health.spool?.quarantined?'Review blocked or quarantined records.':inputs.some((input:Row)=>input.state!=='READABLE')?'Check the input path and read permissions.':inputs.some((input:Row)=>input.sensor&&(!input.sensor.fresh||input.sensor.state!=='RUNNING'))?'Check or restart the capture process.':!item.sources?.length?'Enable a source and generate a test event.':'Open the latest evidence to confirm coverage.';
- return <details><summary>{health.spool?.queued??0} queued / {health.spool?.blocked??0} blocked</summary>
+ const spool=health.spool;
+ return <details><summary>{spool ?
+   <>{spool.queued??'—'} queued / {spool.awaiting_seal??'—'} awaiting seal / {spool.blocked??'—'} blocked / {spool.quarantined??'—'} quarantined</>
+   : 'No queue report yet'}</summary>
  <p>{next}</p><p>Spool disk use: {bytes(health.spool?.allocated_bytes)}</p>
  {(item.sources||[]).map((source:Row)=><p key={source.source_type}>{source.source_type}: <Stamp value={source.last_received}/></p>)}
  {inputs.map((input:Row,index:number)=><p key={index}>{input.path}: {input.state}{input.sensor?.fresh?' · '+input.sensor.state:''}</p>)}
