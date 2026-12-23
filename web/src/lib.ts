@@ -10,18 +10,28 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown,
     headers: { ...(body !== undefined && !(body instanceof FormData) ? {'Content-Type': 'application/json'} : {}), ...(method !== 'GET' ? {'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID()} : {}) },
     body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
   });
-  const json = await response.json().catch(() => ({}));
+  const requestId = response.headers.get('X-Request-ID') || undefined;
+  if (response.status === 401 && path !== '/auth/session') window.dispatchEvent(new Event('session-expired'));
+  if (response.status === 204) return undefined as T;
+  let json;
+  try {
+    json = await response.json();
+  } catch (e) {
+    // Navigation can cancel a response while the browser is reading its body.
+    if (signal?.aborted || (e as Error).name === 'AbortError') throw e;
+    if (response.ok) throw new ApiError('The server returned unreadable data.', response.status, 'INVALID_RESPONSE', requestId);
+  }
   if (!response.ok) {
-    if (response.status === 401 && path !== '/auth/session') window.dispatchEvent(new Event('session-expired'));
-    const detail = typeof json.detail === 'string' ? json.detail : Array.isArray(json.detail) ? json.detail.map((x: Row) => x.msg).join('; ') : 'Request could not be completed';
-    throw new ApiError(detail, response.status, json.code, json.request_id || response.headers.get('X-Request-ID'));
+    const detail = typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail)
+      ? json.detail.map((item: Row) => item?.msg).filter(Boolean).join('. ') : '';
+    throw new ApiError(detail || 'Request failed (HTTP ' + response.status + ')', response.status, json?.code, json?.request_id || requestId);
   }
   return json;
 }
 export function parseJson(value: unknown, fallback: any = {}) { if (typeof value !== 'string') return value ?? fallback; try { return JSON.parse(value); } catch { return fallback; } }
 export function pretty(value: unknown) { return JSON.stringify(value, null, 2); }
 export function short(value: unknown, length = 12) { const s = String(value || '—'); return s.length > length ? s.slice(0,length) + '…' : s; }
-export function bytes(value: unknown): string { const n = Number(value); if (!Number.isFinite(n) || value == null) return 'Unknown'; if (n < 1024) return `${n} B`; const unit = Math.min(4,Math.floor(Math.log(n)/Math.log(1024))); return `${(n/1024**unit).toFixed(1)} ${['B','KiB','MiB','GiB','TiB'][unit]}`; }
+export function bytes(value: unknown): string { const n = Number(value); if (!Number.isFinite(n) || value == null || value === '' || n < 0) return 'Unknown'; if (n < 1024) return `${n} B`; const unit = Math.min(4,Math.floor(Math.log(n)/Math.log(1024))); return `${(n/1024**unit).toFixed(1)} ${['B','KiB','MiB','GiB','TiB'][unit]}`; }
 const pakistanClock = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -75,7 +85,8 @@ export function asArray<T = any>(value: unknown): T[] { return Array.isArray(val
 export function isOnline(c: Row): boolean {
   if (typeof c.online === 'boolean') return c.online && c.state === 'ACTIVE';
   const t = Date.parse(c.last_heartbeat || '');
-  return c.state === 'ACTIVE' && Number.isFinite(t) && Date.now() - t < 90000;
+  const age = Date.now() - t;
+  return c.state === 'ACTIVE' && age >= 0 && age < 90000;
 }
 
 export function hashPath(page: string, values: Row = {}): string { return routeQuery(page, values); }

@@ -52,3 +52,27 @@ describe('cancelled workspace requests',()=>{
 });
 
 it('maps Pakistan midnight and milliseconds to the correct UTC day',()=>{const instant='2026-12-10T19:01:54.017Z';expect(pakistanTime(instant)).toBe('2026-12-11 00:01:54.017 PKT');expect(pakistanInputValue(instant)).toBe('2026-12-11T00:01');expect(pakistanInputToUtc('2026-12-11T00:01')).toBe('2026-12-10T19:01:00.000Z');});
+
+describe('response integrity',()=>{
+ afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()});
+ it('rejects unreadable success bodies',async()=>{
+  vi.stubGlobal('fetch',async()=>new Response('<html>',{status:200}));
+  await expect(api('/jobs')).rejects.toMatchObject({code:'INVALID_RESPONSE'});
+ });
+ it('retains request IDs when an upstream failure contains no JSON',async()=>{
+  vi.stubGlobal('fetch',async()=>new Response('',{status:502,headers:{'X-Request-ID':'trace-42'}}));
+  await expect(api('/jobs')).rejects.toMatchObject({status:502,requestId:'trace-42'});
+ });
+ it('reports cancellation during body reading',async()=>{
+  vi.stubGlobal('fetch',async()=>({ok:true,status:200,headers:new Headers(),json:async()=>{throw new DOMException('gone','AbortError')}}));
+  await expect(api('/jobs')).rejects.toMatchObject({name:'AbortError'});
+ });
+ it('rejects future and expired heartbeats',()=>{
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+  const active=(offset:number)=>isOnline({state:'ACTIVE',last_heartbeat:new Date(Date.now()-offset).toISOString()});
+  expect(active(-1)).toBe(false);
+  expect(active(89999)).toBe(true);
+  expect(active(90000)).toBe(false);
+ });
+});
