@@ -326,11 +326,20 @@ def create_app(settings=None):
             c.execute(update(D.users).where(D.users.c.id==userid).values(**values));c.execute(delete(D.sessions).where(D.sessions.c.user_id==userid));service.audit(c,u["id"],"USER_CHANGED",userid,details=values)
         return {"ok":True}
 
+    # File imports keep a provenance ID for evidence and deduplication.
+    # They have no agent and cannot send heartbeats.
+    import_ids = select(D.assets.c.id).where(D.assets.c.os == "offline-import")
+    sensor_filter = ~(
+        D.collectors.c.asset_id.in_(import_ids)
+        & D.collectors.c.name.startswith("Offline import: ")
+        & D.collectors.c.last_heartbeat.is_(None)
+    )
+
     @app.get("/api/v1/overview")
     def overview(u=Depends(user)):
         with service.db.read() as c:
             scope=service.scope_evidence(u)
-            health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state))
+            health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state).where(sensor_filter))
             case_query=select(func.count()).select_from(D.cases).where(or_(D.cases.c.owner_id==u["id"],D.cases.c.id.in_(select(D.case_members.c.case_id).where(D.case_members.c.user_id==u["id"]))))
             case_count=c.execute(case_query).scalar()
             latest=row(c,select(D.checkpoints.c.id,D.checkpoints.c.created_at).order_by(D.checkpoints.c.sequence.desc()).limit(1))
@@ -355,7 +364,7 @@ def create_app(settings=None):
         return service.enroll(str(body.get("token","")),str(body.get("name",""))[:100] or None)
 
     @app.get("/api/v1/collectors")
-    def collectors(u=Depends(user)):
+    def collectors(sensors_only: bool = False, u=Depends(user)):
         with service.db.read() as c:
             scope = service.scope_evidence(u)
             source_query = select(D.evidence.c.collector_id, D.evidence.c.source_type,
@@ -366,7 +375,11 @@ def create_app(settings=None):
             sources = {}
             for item in rows(c, source_query.group_by(D.evidence.c.collector_id, D.evidence.c.source_type)):
                 sources.setdefault(item["collector_id"], []).append(item)
+        # Refresh heartbeats in a new snapshot after the historical source scan.
+        with service.db.read() as c:
             query=select(D.collectors)
+            if sensors_only:
+                query = query.where(sensor_filter)
             if u["role"] in ("reviewer", "auditor"):
                 query=query.where(D.collectors.c.id.in_(sources))
             result=rows(c,query)

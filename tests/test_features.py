@@ -133,6 +133,10 @@ def test_import_exact_bytes_dedup_and_scope(feature_app):
     item = imported.json()
     assert item["preserved"] == 1
     assert client.get("/api/v1/evidence/" + item["evidence_ids"][0] + "/raw").content == raw
+    # An enrolled endpoint with no heartbeat still belongs on both screens.
+    expected = [enrollment["collector_id"]]
+    assert [r["id"] for r in client.get("/api/v1/collectors?sensors_only=true").json()] == expected
+    assert [r["id"] for r in client.get("/api/v1/overview").json()["collectors"]] == expected
     again = client.post("/api/v1/imports", json=payload).json()
     assert again["duplicates"] == 1 and again["accepted"] == 0
     invalid = client.post("/api/v1/imports", json={**payload, "content_base64": base64.b64encode(b'{"a":1,"a":2}').decode()})
