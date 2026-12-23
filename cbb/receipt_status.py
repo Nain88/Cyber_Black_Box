@@ -32,7 +32,7 @@ def register_receipt_status(app, service, collector, rate):
             r.collector_id == col["id"], r.id.in_(body.ids)
         )
         with service.db.read() as c:
-            found = {item.id: dict(item._mapping) for item in c.execute(query)}
+            found = {item["id"]: dict(item) for item in c.execute(query).mappings()}
         # Absent and other collectors' receipts yield exactly the same result.
         # An explicit marker distinguishes absence from a truncated response.
         return {"items": [found.get(rid, {"id": rid, "state": "MISSING"}) for rid in body.ids]}

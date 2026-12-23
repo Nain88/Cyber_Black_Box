@@ -140,7 +140,7 @@ class Spool:
         key = "receipt_poll_" + state
         with self.lock:
             after = self.get(key, 0)
-            query = """SELECT id,receipt,json_extract(body,'$.source_type') AS source
+            query = """SELECT id,receipt,evidence,json_extract(body,'$.source_type') AS source
                        FROM events WHERE state=? AND id>? AND id<=? ORDER BY id LIMIT ?"""
             # Freeze the end of each pass so continuous new arrivals cannot starve retries.
             end = self.get(key + "_end", 0)
@@ -194,6 +194,7 @@ class Agent:
         self.root = Path(root or config.get("data", "agent-data")).resolve()
         self.spool = Spool(self.root, int(config.get("spool_bytes", 512 * 1024 * 1024)))
         self.client = client or secure_client(config)
+        self.receipt_batch_limit = 0
         self.local_roots = [Path(p).resolve() for p in config.get("allowed_paths", [])]
         self.errors = {}
         self.configuration = self.spool.get("configuration", {"paths": [], "channels": [], "poll_seconds": 5, "max_file_bytes": 20971520})
@@ -231,7 +232,8 @@ class Agent:
     def heartbeat(self):
         response = self.client.post("/api/v1/collectors/heartbeat", json=self.health())
         response.raise_for_status()
-        signed = response.json()["signed_configuration"]
+        reply = response.json()
+        signed = reply["signed_configuration"]
         payload = verify_signature(signed, "CBB-CONFIG-v1", self.config["server_signing_key"])
         if payload["collector_id"] != self.config["collector_id"]:
             raise ValueError("Configuration was signed for another collector")
@@ -255,14 +257,19 @@ class Agent:
             self.spool.set("config_version", version)
             self.configuration, self.config_version = configuration, version
             self.start_watchdog()
+        # Old servers omit this optional transport capability.
+        limit = reply.get("receipt_batch_limit")
+        self.receipt_batch_limit = min(limit, 256) if type(limit) is int and limit >= 6 else 0
         self.errors.pop("heartbeat", None)
 
-    def delivery_request(self, sources, method, url, **kwargs):
+    def delivery_request(self, sources, method, url, *, fallback_statuses=(), **kwargs):
         try:
             response = self.client.request(method, url, **kwargs)
             response.raise_for_status()
             return response
         except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in fallback_statuses:
+                raise
             errors = self.spool.get("last_delivery_errors", {})
             for source in sources:
                 errors[source] = {"at": now(), "message": str(exc)[:300]}
@@ -275,7 +282,7 @@ class Agent:
             items = [json.loads(r["body"]) for r in batch]
             response = self.delivery_request({event["source_type"] for event in items}, "POST", "/api/v1/ingest/events",
                                              json={"batch_id": uid(), "events": items})
-            by_sequence = {json.loads(r["body"])["source_seq"]: r["id"] for r in batch}
+            by_sequence = {event["source_seq"]: r["id"] for event, r in zip(items, batch)}
             with self.spool.lock, self.spool.db:
                 for item in response.json()["items"]:
                     identity = by_sequence.get(item["source_seq"])
@@ -289,9 +296,15 @@ class Agent:
                             self.spool.db.execute("UPDATE events SET state=?,receipt=?,evidence=? WHERE id=?", (state, item["receipt_id"], item["evidence_id"], identity))
                     else:
                         self.spool.db.execute("UPDATE events SET state='BLOCKED',error=? WHERE id=?", (dumps(item)[:2000], identity))
-        pending = self.spool.receipt_page("STAGED", 50)
+        limit = self.receipt_batch_limit
+        pending = self.spool.receipt_page("STAGED", limit - 5 if limit else 50)
         pending.extend(self.spool.receipt_page("QUARANTINED", 5))
-        for item in pending:
+        if not pending:
+            return
+        if limit and self._poll_receipts(pending):
+            return
+        # Bound legacy work even if an endpoint disappears during an upgrade.
+        for item in pending[:55]:
             try:
                 response = self.delivery_request([item["source"]], "GET", "/api/v1/receipts/" + item["receipt"])
             except httpx.HTTPStatusError as exc:
@@ -303,20 +316,64 @@ class Agent:
                     raise exc
                 if not isinstance(problem, dict) or problem.get("code") != "NOT_FOUND" or problem.get("detail") != "Receipt not found":
                     raise
-                # Replay the original event with its original idempotency key.
-                # Quarantined evidence requires operator review.
-                with self.spool.lock, self.spool.db:
-                    self.spool.db.execute(
-                        "UPDATE events SET state='QUEUED',receipt=NULL,evidence=NULL "
-                        "WHERE id=? AND receipt=? AND state='STAGED'", (item["id"], item["receipt"])
-                    )
-                continue
-            receipt = response.json()
+                receipt = {"state": "MISSING"}
+            else:
+                receipt = response.json()
+                if receipt["state"] == "MISSING":
+                    raise ValueError("Missing legacy receipt requires an explicit 404")
+                if receipt.get("id", item["receipt"]) != item["receipt"]:
+                    raise ValueError("Unexpected receipt ID")
+                if receipt.get("evidence_id", item["evidence"]) != item["evidence"]:
+                    raise ValueError("Unexpected evidence ID")
             with self.spool.lock, self.spool.db:
-                if receipt["state"] == "SEALED":
-                    self.spool.db.execute("DELETE FROM events WHERE id=?", (item["id"],))
-                elif receipt["state"] == "QUARANTINED":
-                    self.spool.db.execute("UPDATE events SET state='QUARANTINED',error=? WHERE id=?", (receipt.get("error"), item["id"]))
+                self._apply_receipt(item, receipt)
+
+    def _poll_receipts(self, pending):
+        ids = [item["receipt"] for item in pending]
+        try:
+            response = self.delivery_request(
+                {item["source"] for item in pending}, "POST", "/api/v1/receipts/status",
+                json={"ids": ids}, fallback_statuses=(404, 405),
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (404, 405):
+                raise
+            self.receipt_batch_limit = 0
+            return False
+        receipts = response.json().get("items")
+        if not isinstance(receipts, list) or len(receipts) != len(ids):
+            raise ValueError("Incomplete receipt status response")
+        # Validate the entire ordered response before changing any local bytes.
+        for item, receipt in zip(pending, receipts):
+            if not isinstance(receipt, dict) or receipt.get("id") != item["receipt"]:
+                raise ValueError("Unexpected receipt ID")
+            if receipt.get("state") not in ("STAGED", "SEALED", "QUARANTINED", "MISSING"):
+                raise ValueError("Unexpected receipt status")
+            if receipt["state"] != "MISSING" and (
+                not item["evidence"] or receipt.get("evidence_id") != item["evidence"]
+            ):
+                raise ValueError("Unexpected evidence ID")
+        with self.spool.lock, self.spool.db:
+            for item, receipt in zip(pending, receipts):
+                self._apply_receipt(item, receipt)
+        return True
+
+    def _apply_receipt(self, item, receipt):
+        key = (item["id"], item["receipt"])
+        if receipt["state"] == "MISSING":
+            # Retain the original event and its idempotency key. A missing
+            # quarantined receipt still requires operator review.
+            self.spool.db.execute(
+                "UPDATE events SET state='QUEUED',receipt=NULL,evidence=NULL "
+                "WHERE id=? AND receipt=? AND state='STAGED'", key
+            )
+        elif receipt["state"] == "SEALED":
+            self.spool.db.execute("DELETE FROM events WHERE id=? AND receipt=?", key)
+        elif receipt["state"] == "QUARANTINED":
+            self.spool.db.execute(
+                "UPDATE events SET state='QUARANTINED',error=? WHERE id=? AND receipt=?",
+                (receipt.get("error"), *key),
+            )
 
     def start_watchdog(self):
         if self.observer:
