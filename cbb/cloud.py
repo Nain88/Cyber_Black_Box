@@ -192,6 +192,60 @@ def candidates(service):
         for a in rows(c,select(D.checkpoints)):result.append(("checkpoint",a["id"],"checkpoints/"+a["id"]+".json",a["sha256"]))
     return result
 
+def write_metadata_snapshot(service, snapshot):
+    """Stream the canonical archive from one read transaction, without keys or tokens."""
+    fields = {
+        "schema": "cbb.archive-metadata/1", "deployment": service.deployment,
+        "created_at": now(),
+    }
+    tables = {
+        "cases": D.cases, "case_members": D.case_members, "case_evidence": D.case_evidence,
+        "notes": D.notes, "custody": D.custody, "witness_receipts": D.witness_receipts,
+        "ai_runs": D.ai_runs, "assets": D.assets,
+    }
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    temp = snapshot.with_name(snapshot.name + "." + uid() + ".tmp")
+    try:
+        with temp.open("xb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=3, mtime=0) as out, service.db.read() as c:
+                out.write(b"{")
+                # ASCII field names sort in canonical JSON order.
+                for index, key in enumerate(sorted(fields.keys() | tables.keys())):
+                    if index:
+                        out.write(b",")
+                    out.write(canon(key) + b":")
+                    if key in fields:
+                        out.write(canon(fields[key]))
+                        continue
+                    query = select(tables[key])
+                    if key == "custody":
+                        cols = D.custody.c
+                        query = select(cols.sequence, cols.envelope, cols.entry_hash, cols.previous_hash).order_by(cols.sequence)
+                    out.write(b"[")
+                    with c.execute(query.execution_options(yield_per=512)) as result:
+                        for i, item in enumerate(result.mappings()):
+                            record = dict(item)
+                            if key == "custody":
+                                record["sequence"] = str(record["sequence"])
+                                record["envelope"] = loads(record["envelope"])
+                            if i:
+                                out.write(b",")
+                            out.write(canon(record))
+                    out.write(b"]")
+                out.write(b"}")
+            raw.flush()
+            os.fsync(raw.fileno())
+        os.replace(temp, snapshot)
+        if os.name != "nt":
+            fd = os.open(snapshot.parent, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def replicate_mega(service,payload):
     policy=settings(service)
     if not policy["enabled"]:raise DomainError("MEGA_DISABLED","Enable MEGA backup after signing in to official MEGAcmd",422)
@@ -204,13 +258,9 @@ def replicate_mega(service,payload):
     prefix=remote.rstrip("/")+"/"+service.deployment["id"]
     count=0;already=0;expired=0
     items=candidates(service)
-    # Freeze custody and descriptive metadata without copying live database or secrets.
-    with service.db.read() as c:
-        custody=[{"sequence":str(r["sequence"]),"envelope":loads(r["envelope"]),"entry_hash":r["entry_hash"],"previous_hash":r["previous_hash"]} for r in rows(c,select(D.custody).order_by(D.custody.c.sequence))]
-        metadata={"schema":"cbb.archive-metadata/1","deployment":service.deployment,"cases":rows(c,select(D.cases)),"case_members":rows(c,select(D.case_members)),"case_evidence":rows(c,select(D.case_evidence)),"notes":rows(c,select(D.notes)),"custody":custody,"witness_receipts":rows(c,select(D.witness_receipts)),"ai_runs":rows(c,select(D.ai_runs)),"assets":rows(c,select(D.assets)),"created_at":now()}
     snapshot_id = uid()
     snapshot = service.root / "cloud-snapshots" / (snapshot_id + ".json.gz")
-    atomic_write(snapshot, gzip.compress(canon(metadata), compresslevel=3, mtime=0))
+    write_metadata_snapshot(service, snapshot)
     items.append(("metadata-snapshot", snapshot_id, snapshot.relative_to(service.root).as_posix(), file_sha(snapshot)))
     for kind,source_id,relative,expected in items:
         path=(service.root/relative).resolve()
