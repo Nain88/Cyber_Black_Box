@@ -51,6 +51,8 @@ lab_runs = table("lab_runs", idcol(), txt("actor_id"), txt("case_id"), txt("scen
 PERFORMANCE_INDEXES = (
     Index("ix_cbb_alerts_recent", alerts.c.created_at.desc(), alerts.c.id),
     Index("ix_cbb_alerts_rank", alerts.c.risk.desc(), alerts.c.id),
+    Index("ix_cbb_collector_sources", evidence.c.collector_id, evidence.c.source_type,
+          evidence.c.received_at, evidence.c.occurred_at),
     Index("ix_cbb_evidence_source_seq", evidence.c.source_type, evidence.c.sequence),
     Index("ix_cbb_evidence_asset_seq", evidence.c.asset_id, evidence.c.sequence),
     Index("ix_cbb_case_active_evidence", case_evidence.c.case_id, case_evidence.c.active, case_evidence.c.evidence_id),
