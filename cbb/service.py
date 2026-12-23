@@ -1,4 +1,5 @@
 import base64
+from contextlib import ExitStack
 import io
 import json
 import os
@@ -212,7 +213,12 @@ class Service:
     def read_raw(self,c,item):
         seg=row(c,select(D.segments).where(D.segments.c.id==item["segment_id"]))
         with (self.root/seg["path"]).open("rb") as f:
-            f.seek(item["raw_offset"]);wrapper=loads(f.read(item["raw_length"]))
+            return self._read_wrapper(f, item)
+
+    @staticmethod
+    def _read_wrapper(f, item):
+        f.seek(item["raw_offset"])
+        wrapper = loads(f.read(item["raw_length"]))
         if wrapper["evidence_id"]!=item["id"]:raise ValueError("Raw wrapper identity mismatch")
         return base64.b64decode(wrapper["raw_base64"],validate=True)
 
@@ -251,7 +257,9 @@ class Service:
 
     def verify(self,checkpoint_doc=None,check_budget=lambda: None, *, job_id=None):
         failures=[];checked=0;unavailable=0
-        with self.db.read() as c:
+        with self.db.read() as c, ExitStack() as segment_files:
+            # Sequential records usually share an archive. Keep one handle per scan.
+            current_segment = current_file = None
             # Count and scan the same snapshot. Only publish completed units.
             done = last_percent = 0
             last_write = 0.0
@@ -294,7 +302,10 @@ class Service:
             if trusted and trusted.get("deployment_id")!=self.deployment["id"]:
                 failures.append({"code":"DEPLOYMENT_MISMATCH","target":"checkpoint"})
             for purpose,table,hash_col in (("evidence",D.evidence,"record_hash"),("custody",D.custody,"entry_hash")):
-                chain=self.chain(c,purpose);previous=chain["genesis"];expected=1;heads={0:previous}
+                chain=self.chain(c,purpose);previous=chain["genesis"];expected=1
+                anchor = next((h for h in trusted["chains"] if h["purpose"] == purpose), None) if trusted else None
+                anchor_sequence = int(anchor["sequence"]) if anchor else None
+                anchored_hash = previous if anchor_sequence == 0 else None
                 for item in tracked(c.execute(select(table).order_by(table.c.sequence)).mappings()):
                     check_budget()
                     if item["sequence"]!=expected:failures.append({"code":"MISSING_RECORD","target":purpose,"sequence":expected})
@@ -307,7 +318,15 @@ class Service:
                     if purpose=="evidence":
                         checked+=1
                         try:
-                            raw=self.read_raw(c,item)
+                            if current_file is None or item["segment_id"] != current_segment:
+                                segment_files.close()
+                                current_file = None
+                                path = c.scalar(select(D.segments.c.path).where(D.segments.c.id == item["segment_id"]))
+                                if not path:
+                                    raise ValueError("Missing raw segment")
+                                current_file = segment_files.enter_context((self.root / path).open("rb"))
+                                current_segment = item["segment_id"]
+                            raw = self._read_wrapper(current_file, item)
                             env=loads(item["envelope"])
                             if sha(raw)!=item["raw_sha256"] or sha(raw)!=env["raw"]["sha256"]:failures.append({"code":"RAW_HASH_MISMATCH","target":item["id"]})
                             expected_ref={"segment_id":item["segment_id"],"offset":str(item["raw_offset"]),"length":str(item["raw_length"]),"sha256":item["raw_sha256"]}
@@ -315,11 +334,13 @@ class Service:
                             if any(env["raw"].get(k)!=v for k,v in expected_ref.items()) or env.get("evidence_id")!=item["id"] or any(env.get(k)!=item[k] for k in projections) or sha(item["envelope"])!=item["envelope_sha256"]:
                                 failures.append({"code":"PROJECTION_MISMATCH","target":item["id"]})
                         except (OSError,ValueError,KeyError):unavailable+=1;failures.append({"code":"RAW_UNAVAILABLE","target":item["id"]})
-                    previous=digest;heads[item["sequence"]]=digest;expected=item["sequence"]+1
+                    if item["sequence"] == anchor_sequence:
+                        anchored_hash = digest
+                    previous=digest;expected=item["sequence"]+1
+                segment_files.close()
                 if chain["head_sequence"]!=expected-1 or chain["head_hash"]!=previous:failures.append({"code":"HEAD_MISMATCH","target":purpose})
                 if trusted:
-                    anchor=next((h for h in trusted["chains"] if h["purpose"]==purpose),None)
-                    if not anchor or anchor["id"]!=chain["id"] or anchor.get("genesis")!=chain["genesis"] or heads.get(int(anchor["sequence"]))!=anchor["head_hash"]:failures.append({"code":"CHECKPOINT_MISMATCH","target":purpose})
+                    if not anchor or anchor["id"]!=chain["id"] or anchor.get("genesis")!=chain["genesis"] or anchored_hash!=anchor["head_hash"]:failures.append({"code":"CHECKPOINT_MISMATCH","target":purpose})
             for seg in tracked(rows(c,select(D.segments).where(D.segments.c.closed==True))):
                 check_budget()
                 try:
