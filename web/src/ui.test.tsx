@@ -17,3 +17,23 @@ describe('shared keyboard and form controls',()=>{
   expect(html).toMatch(/aria-selected="true" tabindex="0"[^>]*>Notes/);
  });
 });
+
+import {State,RefreshButton} from './ui';
+import {LogVolume} from './live';
+
+it('does not show empty records for a failed query',()=>{
+ const state={data:undefined,error:'Offline',loading:false,stamp:'',reload:()=>{}};
+ const html=renderToStaticMarkup(<State state={state} empty>zero</State>);
+ expect(html).toContain('Offline');
+ expect(html).not.toContain('Nothing here yet');
+ expect(html).not.toContain('zero');
+});
+it('keeps the refresh button independent of form submission',()=>{
+ const html=renderToStaticMarkup(<RefreshButton states={[]} run={()=>{}}/>);
+ expect(html).toContain('type="button"');
+});
+it('renders one available minute without missing labels or invalid coordinates',()=>{
+ const html=renderToStaticMarkup(<LogVolume buckets={[{minute:'2026-01-01T12:00:00Z',windows:1,linux:2,other:0}]}/>);
+ expect(html).toContain('17:00');
+ expect(html).not.toContain('NaN');
+});

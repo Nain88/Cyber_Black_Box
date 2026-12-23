@@ -11,11 +11,13 @@ const series = [
  {key:'other',label:'Other sources'},
 ] as const;
 
-function LogVolume({buckets}: {buckets:VolumeBucket[]}) {
+export function LogVolume({buckets}: {buckets:VolumeBucket[]}) {
  if (!buckets.length) return null;
  const peak = Math.max(...buckets.flatMap(bucket=>series.map(({key})=>bucket[key])));
  const top = Math.max(4, Math.ceil(peak/4)*4);
- const x = (index:number)=>46+index*748/(buckets.length-1);
+ const last = buckets.length - 1;
+ const ticks = [...new Set([0, .25, .5, .75, 1].map(f=>Math.floor(f*last)))];
+ const x = (index:number)=>last ? 46+index*748/last : 420;
  const y = (count:number)=>158-count*132/top;
  const clock = (index:number)=>pakistanTime(buckets[index].minute).slice(11,16);
  return <div className="panel-content log-volume">
@@ -26,7 +28,7 @@ function LogVolume({buckets}: {buckets:VolumeBucket[]}) {
    {[0,1,2,3,4].map(step=><g key={step}><line x1={46} x2={794} y1={y(top*step/4)} y2={y(top*step/4)}/><text x={39} y={y(top*step/4)+4} textAnchor="end">{top*step/4}</text></g>)}
    {series.map(({key})=><polyline key={key} className={key} fill="none" vectorEffect="non-scaling-stroke"
      points={buckets.map((bucket,index)=>x(index)+','+y(bucket[key])).join(' ')}/>)}
-   {[0, 7, 14, 21, 29].map(index=><text key={index} x={x(index)} y={180} textAnchor={index===0?'start':index===29?'end':'middle'}>{clock(index)}</text>)}
+   {ticks.map(index=><text key={index} x={x(index)} y={180} textAnchor={index===0?'start':index===last?'end':'middle'}>{clock(index)}</text>)}
   </svg>
   <details><summary>View counts by minute</summary><Table rows={buckets} columns={[
    {label:'Minute (PKT)',render:r=>pakistanTime(r.minute).slice(11,16)},
@@ -46,12 +48,13 @@ export function LiveMonitor(){
  const recent:Row[]=events.data?.items||[];const open=(alerts.data||[]).filter(r=>r.status==='NEW');
  const rt=runtime.data;
  const reloadAll=()=>{events.reload();volume.reload();alerts.reload();runtime.reload();collectors.reload();health.reload()};
- const monitor=events.error?'Stale':paused?'Paused':'Live';
+ const partial=[alerts,volume,health,collectors,runtime].some(s=>s.error);
+ const monitor=events.error?'Stale':paused?'Paused':!events.data?'Loading':partial?'Partial':'Live';
  return <><PageHead eyebrow="Workspace" title="Live monitor" description="Latest preserved observations, threat indicators and sensor coverage. Updates every five seconds while visible." actions={<><button className="secondary" onClick={()=>setPaused(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>} {paused?'Resume':'Pause'}</button><RefreshButton states={[events,volume,alerts,runtime,collectors,health]} run={reloadAll} label="Refresh" primary/></>}/>
   <Notice>Capture covers configured sources only. Suricata sees its selected interface; encrypted payloads and unseen devices remain outside coverage. A firewall drop or an alert is an observation to investigate, not proof of a successful attack.</Notice>
   <div className="stats-grid">
-   <div className="stat-card"><div className="stat-top"><span>Monitor</span><span className={'stat-icon '+(events.error?'danger':paused?'warn':'ok')}><Radio size={18}/></span></div><strong className="stat-word">{monitor}</strong><small>Last refresh <Stamp value={events.stamp}/></small></div>
-   <button className="stat-card" onClick={()=>go('alerts')}><div className="stat-top"><span>New alerts</span><span className={'stat-icon '+(open.length?'warn':'ok')}><Bell size={18}/></span></div><strong>{alerts.error?'—':open.length}</strong><div>Review indicators <ArrowRight size={14}/></div></button>
+   <div className="stat-card"><div className="stat-top"><span>Monitor</span><span className={'stat-icon '+(events.error?'danger':monitor==='Live'?'ok':'warn')}><Radio size={18}/></span></div><strong className="stat-word">{monitor}</strong><small>Last refresh <Stamp value={events.stamp}/></small></div>
+   <button className="stat-card" onClick={()=>go('alerts')}><div className="stat-top"><span>New alerts</span><span className={'stat-icon '+(alerts.error||open.length?'warn':'ok')}><Bell size={18}/></span></div><strong>{alerts.error||!alerts.data?'—':open.length}</strong><div>Latest 200 findings <ArrowRight size={14}/></div></button>
    <div className="stat-card"><div className="stat-top"><span>Observations in window</span><span className="stat-icon"><Activity size={18}/></span></div><strong>{events.data?recent.length:'—'}</strong><small>Latest <Stamp value={recent[0]?.received_at}/></small></div>
   </div>
   <Panel title="Log volume" subtitle="Logs received per minute over the last 30 minutes (PKT). Windows includes Event Log and Firewall. The current minute is still accumulating." actions={<label>Source <select value={source} onChange={e=>setSource(e.target.value)}><option value="">All sources</option>{sources.map(s=><option key={s}>{s}</option>)}</select></label>}>
@@ -72,7 +75,7 @@ export function LiveMonitor(){
   </div>}</State>}
   {admin&&<Panel title="Sensor coverage" subtitle="Check source readability and collector errors alongside the heartbeat."><State state={collectors}><Table rows={collectors.data||[]} columns={[
    {label:'Sensor',render:r=><div className="table-title"><strong>{r.name}</strong><small>{String(parseJson(r.health,{})?.platform||'')}</small></div>},
-   {label:'Heartbeat',render:r=><Badge tone={isOnline(r)?'green':'amber'}>{r.state==='REVOKED'?'Revoked':isOnline(r)?'Recent':'Offline / stale'}</Badge>},
+   {label:'Heartbeat',render:r=><Badge tone={r.state==='REVOKED'?'red':!collectors.error&&isOnline(r)?'green':'amber'}>{collectors.error?'Stale':r.state==='REVOKED'?'Revoked':isOnline(r)?'Recent':'Offline / stale'}</Badge>},
    {label:'Last seen',render:r=><Stamp value={r.last_heartbeat}/>},
    {label:'Inputs and errors',render:r=>{
     const h=parseJson(r.health,{}) as Row;
