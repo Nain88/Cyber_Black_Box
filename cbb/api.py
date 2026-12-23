@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, update, delete, func, and_, or_
 from . import db as D
+from .receipt_status import register_receipt_status, RECEIPT_BATCH_LIMIT
 from .crypto import uid, now, sha, file_sha, canon, dumps, loads, strict_json, atomic_write, verify_signature
 from .service import Service, DomainError, row, rows
 from .config import Settings
@@ -438,13 +439,15 @@ def create_app(settings=None):
             current=row(c,select(D.collectors).where(D.collectors.c.id==col["id"]))
             if current["last_heartbeat"] and time.time()-datetime.fromisoformat(current["last_heartbeat"].replace("Z","+00:00")).timestamp()>90:service.audit(c,col["id"],"COLLECTION_GAP",col["id"],details={"last_heartbeat":current["last_heartbeat"],"reconnected_at":now()})
             c.execute(update(D.collectors).where(D.collectors.c.id==col["id"]).values(last_heartbeat=now(),health=dumps(body)))
-            return {"server_time":now(),"config_version":current["config_version"],"configuration":loads(current["configuration"]),"signed_configuration":service.signed("CBB-CONFIG-v1",{"collector_id":col["id"],"version":current["config_version"],"configuration":loads(current["configuration"])})}
+            return {"server_time":now(),"receipt_batch_limit":RECEIPT_BATCH_LIMIT,"config_version":current["config_version"],"configuration":loads(current["configuration"]),"signed_configuration":service.signed("CBB-CONFIG-v1",{"collector_id":col["id"],"version":current["config_version"],"configuration":loads(current["configuration"])})}
 
     @app.post("/api/v1/ingest/events",status_code=202)
     def ingest(body:dict,col=Depends(collector)):
         rate("ingest:"+col["id"],120)
         if len(canon(body))>service.settings.max_batch_bytes:raise DomainError("TOO_LARGE","Batch exceeds 1 MiB",413)
         return {"batch_id":body.get("batch_id"),"items":service.accept(col,body.get("events",[]))}
+
+    register_receipt_status(app, service, collector, rate)
 
     @app.get("/api/v1/receipts/{receipt_id}")
     def receipt(receipt_id:str,col=Depends(collector)):
