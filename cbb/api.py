@@ -32,6 +32,16 @@ from .runtime_status import host_status
 log=logging.getLogger("cbb")
 passwords=PasswordHasher()
 
+def collector_online(record, clock):
+    if record["state"] != "ACTIVE" or not record.get("last_heartbeat"):
+        return False
+    try:
+        stamp = datetime.fromisoformat(record["last_heartbeat"].replace("Z", "+00:00"))
+        return stamp.tzinfo is not None and 0 <= clock - stamp.timestamp() < 90
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        return False
+
+
 def public_user(user):return {k:user[k] for k in ("id","username","role","active")}
 
 def body_integer(body, name, default):
@@ -340,7 +350,6 @@ def create_app(settings=None):
     def overview(u=Depends(user)):
         with service.db.read() as c:
             scope=service.scope_evidence(u)
-            health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state).where(sensor_filter))
             case_query=select(func.count()).select_from(D.cases).where(or_(D.cases.c.owner_id==u["id"],D.cases.c.id.in_(select(D.case_members.c.case_id).where(D.case_members.c.user_id==u["id"]))))
             case_count=c.execute(case_query).scalar()
             latest=row(c,select(D.checkpoints.c.id,D.checkpoints.c.created_at).order_by(D.checkpoints.c.sequence.desc()).limit(1))
@@ -349,6 +358,11 @@ def create_app(settings=None):
             count=sum(g["count"] for g in groups)
             pending=sum(r["count"] for r in receipts if r["state"]=="STAGED")
             verification=row(c,select(D.verifications).order_by(D.verifications.c.created_at.desc()).limit(1))
+        with service.db.read() as c:
+            health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state).where(sensor_filter))
+        clock = time.time()
+        for record in health:
+            record["online"] = collector_online(record, clock)
         disk=shutil.disk_usage(service.root)
         return {"evidence":count,"pending":pending,"cases":case_count,"collectors":health,"sources":groups,"receipts":receipts,"checkpoint":latest,"verification":loads(verification["result"]) if verification else None,"disk":{"free":disk.free,"total":disk.total},"worker":worker_errors,"mode":service.settings.mode,"witness_configured":bool(service.settings.witness_url),"witness_independent":service.settings.witness_independent}
 
@@ -384,6 +398,7 @@ def create_app(settings=None):
             if u["role"] in ("reviewer", "auditor"):
                 query=query.where(D.collectors.c.id.in_(sources))
             result=rows(c,query)
+            clock = time.time()
             for r in result:
                 r["sources"] = sources.get(r["id"], [])
                 r.pop("token_hash",None)
@@ -393,7 +408,7 @@ def create_app(settings=None):
                 else:
                     for field in ("health","configuration","config_version","cert_fingerprint"):
                         r.pop(field,None)
-                r["online"]=bool(r["state"]=="ACTIVE" and r["last_heartbeat"] and 0<=time.time()-datetime.fromisoformat(r["last_heartbeat"].replace("Z","+00:00")).timestamp()<90)
+                r["online"] = collector_online(r, clock)
             return result
 
     @app.post("/api/v1/collectors/{collector_id}/revoke")
