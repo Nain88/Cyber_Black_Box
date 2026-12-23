@@ -1,7 +1,8 @@
 import {SignalLines} from './motion';
 import React, {createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
 import {Check, CircleHelp, Copy, Layers3, RefreshCw, LoaderCircle, ShieldAlert, TriangleAlert} from 'lucide-react';
-import {api, type Row, pakistanTime, short, pretty, statusTone, severityLabel} from './lib';
+import {pollWhileVisible} from './polling';
+import {api, ApiError, type Row, pakistanTime, short, pretty, statusTone, severityLabel} from './lib';
 
 export type Session={user:Row;csrf:string};
 export type Context={session:Session;status:Row;revision:number;refresh:()=>void;notify:(message:string,kind?:string)=>void;modal:(title:string,content:ReactNode)=>void;close:()=>void;go:(path:string)=>void;act:(path:string,method:string,body?:unknown,message?:string)=>Promise<any>};
@@ -18,30 +19,25 @@ export function useData<T=any>(path:string|null,poll=0){
  const [snapshot,setSnapshot]=useState<Snapshot>({path,data:undefined,error:'',loading:!!path,stamp:''});
  const [local,setLocal]=useState(0);
  useEffect(()=>{
-  if(!path)return;
+  if(!path){
+   setSnapshot({path:null,data:undefined,error:'',loading:false,stamp:''});
+   return;
+  }
   let active=true;
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  const controller=new AbortController();
-  const load=async()=>{
-   if(!active)return;
+  const stop=pollWhileVisible(async signal=>{
    setSnapshot(previous=>previous.path===path?{...previous,loading:true}:{path,data:undefined,error:'',loading:true,stamp:''});
    try{
-    const value=await api<T>(path,'GET',undefined,controller.signal);
+    const value=await api<T>(path,'GET',undefined,signal);
     if(active)setSnapshot({path,data:value,error:'',loading:false,stamp:new Date().toISOString()});
    }catch(e){
-    if(active)setSnapshot(previous=>({...previous,error:(e as Error).message,loading:false}));
-   }finally{
-    // Schedule only after the request settles: slow servers never accumulate polls.
-    if(active&&poll>0)timer=setTimeout(check,poll);
+    if(!active)return;
+    const message=signal.aborted?'The server took longer than 45 seconds to respond.':(e as Error).message;
+    const reference=e instanceof ApiError && e.requestId?' - Request ID '+e.requestId:'';
+    const denied=e instanceof ApiError && [401,403,404].includes(e.status);
+    setSnapshot(previous=>({...previous,...(denied?{data:undefined,stamp:''}:{}),error:message+reference,loading:false}));
    }
-  };
-  const check=()=>{
-   if(!active)return;
-   if(document.hidden)timer=setTimeout(check,poll);
-   else void load();
-  };
-  void load();
-  return()=>{active=false;controller.abort();if(timer!==undefined)clearTimeout(timer)};
+  },poll);
+  return()=>{active=false;stop()};
  },[path,revision,local,poll]);
  // Never display another case/filter's results while a different request loads.
  const current=snapshot.path===path&&path?snapshot:{data:undefined,error:'',loading:!!path,stamp:''};
@@ -58,13 +54,13 @@ export function RefreshButton({states,run,label='Refresh',primary=false,disabled
  const stamp=states.map(s=>s.stamp).sort().pop();
  return <div className="actions">
   {requested&&<small role="status" className="muted">{busy?'Loading…':failed?'Refresh failed':stamp?'Updated '+pakistanTime(stamp):''}</small>}
-  <button className={primary?'primary':'secondary'} disabled={disabled||busy} aria-busy={busy} onClick={()=>{setRequested(true);run()}}>
+  <button type="button" className={primary?'primary':'secondary'} disabled={disabled||busy} aria-busy={busy} onClick={()=>{setRequested(true);run()}}>
    <RefreshCw size={16} className={busy?'spin':''}/> {busy?'Refreshing…':label}
   </button>
  </div>
 }
 export function State({state,children,empty,description}:{state:DataState;children:ReactNode;empty?:boolean;description?:string}){
- return <>{state.error&&<div className="notice danger" role="alert"><ShieldAlert size={18}/><div><strong>{state.data?'Showing previous results. ':''}{state.error}</strong><small>Refresh to try again. Existing values are not replaced with zeros.</small></div><button className="small secondary" onClick={state.reload}>Retry</button></div>}{!state.data&&state.loading?<div className="loading"><LoaderCircle className="spin" size={18}/>Loading…</div>:empty?<Empty description={description}/>:children}</>;
+ return <>{state.error&&<div className="notice danger" role="alert"><ShieldAlert size={18}/><div><strong>{state.data!==undefined?'Showing results from '+pakistanTime(state.stamp)+'. ':''}{state.error}</strong><small>Retry to request the latest data.</small></div><button type="button" className="small secondary" disabled={state.loading} onClick={state.reload}>Retry</button></div>}{state.data===undefined&&state.error?null:state.data===undefined&&state.loading?<div className="loading"><LoaderCircle className="spin" size={18}/>Loading…</div>:empty?<Empty description={description}/>:children}</>;
 }
 export function Empty({title='Nothing here yet',description='New records will appear here when they are available.',action}:{title?:string;description?:string;action?:ReactNode}){return <div className="empty"><div className="empty-icon"><Layers3 size={24}/></div><h3>{title}</h3><p>{description}</p>{action}</div>}
 export function Badge({children,tone}:{children:ReactNode;tone?:string}){return <span className={'badge '+(tone||statusTone(String(children)))}><span className="badge-dot"/>{children}</span>}
