@@ -41,7 +41,7 @@ export function LiveMonitor(){
  const volume=useData<{buckets:VolumeBucket[]}>('/live/volume?source='+encodeURIComponent(source),paused?0:5000);
  const alerts=useData<Row[]>('/alerts?order=newest',paused?0:5000);
  const runtime=useData(admin?'/runtime/status':null,paused?0:30000);
- const collectors=useData<Row[]>(admin?'/collectors':null,paused?0:15000);
+ const collectors=useData<Row[]>(admin?'/collectors?sensors_only=true':null,paused?0:15000);
  const health=useData(admin?'/health/evidence':null,paused?0:15000);
  const recent:Row[]=events.data?.items||[];const open=(alerts.data||[]).filter(r=>r.status==='NEW');
  const rt=runtime.data;

@@ -16,7 +16,7 @@ const terms=[
 export function GettingStarted(){
  const {session,go}=useApp();const admin=session.user.role==='admin';
  const health=useData<Row>(admin?'/health/pipeline':null,15000);
- const collectors=useData<Row[]>('/collectors',15000);
+ const collectors=useData<Row[]>('/collectors?sensors_only=true',15000);
  const data=health.data;const receipts=asArray<Row>(data?.receipts);const staged=receipts.find(r=>r.state==='STAGED')?.count??0;
  return <>
   <PageHead eyebrow="Workspace" title="Getting started" description="Connect a source, collect an observation, investigate the evidence, and export a verified report." actions={<button className="secondary" onClick={()=>{health.reload();collectors.reload()}}>Refresh readiness</button>}/>
