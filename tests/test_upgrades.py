@@ -99,7 +99,16 @@ def test_mega_includes_evidence_proofs_artifacts_reports_and_verified_restore(se
     kinds={r['source_kind'] for r in inventory['objects']}
     assert {'segment','manifest','artifact','report-package','checkpoint','metadata-snapshot'}<=kinds
     snapshot=next(r for r in inventory['objects'] if r['source_kind']=='metadata-snapshot')
-    assert json.loads(gzip.decompress(remote[snapshot['remote_path']]))['schema']=='cbb.archive-metadata/1'
+    raw = gzip.decompress(remote[snapshot['remote_path']])
+    metadata = json.loads(raw)
+    assert metadata['schema'] == 'cbb.archive-metadata/1'
+    assert raw == canon(metadata)
+    assert metadata["custody"]
+    with service.db.read() as c:
+        for record in metadata["custody"]:
+            source = c.execute(select(D.custody).where(D.custody.c.sequence == int(record["sequence"]))).mappings().one()
+            assert record == {"sequence": str(source["sequence"]), "entry_hash": source["entry_hash"],
+                              "previous_hash": source["previous_hash"], "envelope": json.loads(source["envelope"])}
     assert all('/keys/' not in path and 'sqlite' not in path for path in remote)
     item=next(r for r in inventory['objects'] if r['source_kind']=='artifact')
     restored=restore_check(service,{'object_id':item['id'],'actor_id':payload['actor_id']})
