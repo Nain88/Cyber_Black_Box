@@ -348,23 +348,33 @@ def create_app(settings=None):
 
     @app.get("/api/v1/overview")
     def overview(u=Depends(user)):
+        limited = u["role"] in ("reviewer", "auditor")
         with service.db.read() as c:
             scope=service.scope_evidence(u)
             case_query=select(func.count()).select_from(D.cases).where(or_(D.cases.c.owner_id==u["id"],D.cases.c.id.in_(select(D.case_members.c.case_id).where(D.case_members.c.user_id==u["id"]))))
             case_count=c.execute(case_query).scalar()
             latest=row(c,select(D.checkpoints.c.id,D.checkpoints.c.created_at).order_by(D.checkpoints.c.sequence.desc()).limit(1))
             groups=rows(c,select(D.evidence.c.source_type,func.count().label("count")).where(scope if scope is not None else True).group_by(D.evidence.c.source_type))
-            receipts=rows(c,select(D.receipts.c.state,func.count().label("count")).group_by(D.receipts.c.state))
+            receipts=[] if limited else rows(c,select(D.receipts.c.state,func.count().label("count")).group_by(D.receipts.c.state))
             count=sum(g["count"] for g in groups)
-            pending=sum(r["count"] for r in receipts if r["state"]=="STAGED")
+            pending=None if limited else sum(r["count"] for r in receipts if r["state"]=="STAGED")
             verification=row(c,select(D.verifications).order_by(D.verifications.c.created_at.desc()).limit(1))
         with service.db.read() as c:
-            health=rows(c,select(D.collectors.c.id,D.collectors.c.name,D.collectors.c.last_heartbeat,D.collectors.c.state).where(sensor_filter))
+            health_query = select(D.collectors.c.id, D.collectors.c.name, D.collectors.c.last_heartbeat,
+                                  D.collectors.c.state).where(sensor_filter)
+            if limited:
+                health_query = health_query.where(D.collectors.c.id.in_(select(D.evidence.c.collector_id).where(scope)))
+            health = rows(c, health_query)
+        # Only administrators need exception strings or per-lane diagnostics.
+        worker = worker_errors if u["role"] == "admin" else {
+            "last_tick": worker_errors["last_tick"],
+            "last_error": "Worker needs attention" if worker_errors["last_error"] else None,
+        }
         clock = time.time()
         for record in health:
             record["online"] = collector_online(record, clock)
         disk=shutil.disk_usage(service.root)
-        return {"evidence":count,"pending":pending,"cases":case_count,"collectors":health,"sources":groups,"receipts":receipts,"checkpoint":latest,"verification":loads(verification["result"]) if verification else None,"disk":{"free":disk.free,"total":disk.total},"worker":worker_errors,"mode":service.settings.mode,"witness_configured":bool(service.settings.witness_url),"witness_independent":service.settings.witness_independent}
+        return {"evidence":count,"pending":pending,"cases":case_count,"collectors":health,"sources":groups,"receipts":receipts,"checkpoint":latest,"verification":loads(verification["result"]) if verification else None,"disk":{"free":disk.free,"total":disk.total},"worker":worker,"mode":service.settings.mode,"witness_configured":bool(service.settings.witness_url),"witness_independent":service.settings.witness_independent}
 
     @app.post("/api/v1/enrollments")
     def enroll_token(body:dict,u=Depends(admin)):
