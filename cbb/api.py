@@ -889,9 +889,40 @@ def create_app(settings=None):
     @app.post("/api/v1/models/{operation}",status_code=202)
     def model_operation(operation:str,body:dict,u=Depends(admin)):
         if operation not in ("train","score"):raise DomainError("OPERATION","Use train or score",404)
-        if operation=="train" and not body.get("confirm_benign"):raise DomainError("TRAINING_SCOPE","Confirm that the selected training range contains only reviewed benign activity",422)
-        body={**body,"actor_id":u["id"]}
-        with service.db.tx() as c:jid=service.create_job(c,operation,u["id"],body);service.audit(c,u["id"],"MODEL_"+operation.upper(),jid)
+        from .schema import parse_time
+        payload = {"actor_id": u["id"]}
+        if operation == "train":
+            if body.get("confirm_benign") is not True:
+                raise DomainError("TRAINING_SCOPE", "Confirm a reviewed benign baseline", 422)
+            payload["confirm_benign"] = True
+        for field, limit in (("review_note", 2000), ("asset_id", 64), ("model_id", 64)):
+            if field in body:
+                if not isinstance(body[field], str) or len(body[field]) > limit:
+                    raise DomainError("MODEL_INPUT", f"Expected {field} text up to {limit} characters", 422)
+                payload[field] = body[field]
+        for field in ("start", "end"):
+            if field in body or operation == "train":
+                stamp = parse_time(body.get(field))
+                if not stamp:
+                    raise DomainError("TIME_RANGE", "Use timestamps with an explicit timezone", 422)
+                payload[field] = stamp
+        payload.setdefault("end", now())
+        if "start" in payload:
+            duration = datetime.fromisoformat(payload["end"].replace("Z", "+00:00")) - datetime.fromisoformat(payload["start"].replace("Z", "+00:00"))
+            if not 0 < duration.total_seconds() <= 90 * 86400:
+                raise DomainError("TIME_RANGE", "Choose an increasing range no longer than 90 days", 422)
+        with service.db.tx() as c:
+            if operation == "score":
+                query = select(D.models.c.id)
+                model = D.models.c.id == payload["model_id"] if payload.get("model_id") else D.models.c.active.is_(True)
+                payload["model_id"] = c.scalar(query.where(model))
+                if not payload["model_id"]:
+                    raise DomainError("MODEL_UNAVAILABLE", "Train a reviewed baseline model first", 422)
+            # A worker can start much later. Never add records arriving after the request.
+            payload["snapshot_sequence"] = service.chain(c, "evidence")["head_sequence"]
+            jid = service.create_job(c, operation, u["id"], payload)
+            service.audit(c, u["id"], "MODEL_"+operation.upper(), jid,
+                          details={"snapshot_sequence": str(payload["snapshot_sequence"])})
         return {"job_id":jid}
 
     @app.get("/api/v1/admin/diagnostics")
