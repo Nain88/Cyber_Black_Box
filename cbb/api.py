@@ -870,7 +870,21 @@ def create_app(settings=None):
 
     @app.get("/api/v1/models")
     def model_list(u=Depends(user)):
-        with service.db.read() as c:return [{**r,"manifest":loads(r["manifest"])} for r in rows(c,select(D.models).order_by(D.models.c.created_at.desc()))]
+        with service.db.read() as c:
+            versions = rows(c, select(D.models).order_by(D.models.c.created_at.desc()))
+        for version in versions:
+            manifest = loads(version["manifest"])
+            if u["role"] != "admin":
+                # The training corpus can include evidence from unassigned cases.
+                manifest = {key: manifest[key] for key in (
+                    "algorithm", "implementation", "library_version", "feature_version", "features",
+                    "transform", "window_seconds", "clock_basis", "baseline_start", "baseline_end",
+                    "training_windows", "holdout_windows", "evaluation", "parameters", "created_at",
+                    "model_id", "model_sha256",
+                ) if key in manifest}
+                manifest["visibility"] = "summary"
+            version["manifest"] = manifest
+        return versions
 
     @app.post("/api/v1/models/{operation}",status_code=202)
     def model_operation(operation:str,body:dict,u=Depends(admin)):
