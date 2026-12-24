@@ -420,23 +420,26 @@ class Service:
 
     def analyze(self,evidence_id):
         with self.db.tx() as c:
-            item=row(c,select(D.evidence).where(D.evidence.c.id==evidence_id));env=loads(item["envelope"])
-            etype=item["event_type"]
-            from .detection import firewall_burst
-            firewall_burst(self,c,item,env)
-            self.record_indicator(c,item,env)
-            if etype.startswith(("file.","fim.","network.")) and item["occurred_at"]:
-                current=datetime.fromisoformat(item["occurred_at"].replace("Z","+00:00"))
-                candidates=rows(c,select(D.evidence).where(and_(D.evidence.c.asset_id==item["asset_id"],D.evidence.c.event_type=="process.create")).order_by(D.evidence.c.sequence.desc()).limit(200))
-                for prev in candidates:
-                    if not prev["occurred_at"]:continue
-                    delta=(current-datetime.fromisoformat(prev["occurred_at"].replace("Z","+00:00"))).total_seconds()
-                    if 0<=delta<=(60 if etype.startswith("network.") else 30):
-                        subject=loads(prev["envelope"])["subject"];same=bool(subject.get("process_guid") and subject.get("process_guid")==env["subject"].get("process_guid"))
-                        key="C01:"+prev["id"]+":"+evidence_id
-                        if not row(c,select(D.incidents).where(D.incidents.c.dedup_key==key)):
-                            c.execute(D.incidents.insert().values(id=uid(),asset_id=item["asset_id"],title="Process followed by "+etype,confidence=.9 if same else .45,rule_id="C01/1.0",version=1,evidence_ids=dumps([prev["id"],evidence_id]),decisions="[]",created_at=now(),dedup_key=key))
-                        break
+            self._analyze_evidence(c, evidence_id)
+
+    def _analyze_evidence(self, c, evidence_id):
+        item=row(c,select(D.evidence).where(D.evidence.c.id==evidence_id));env=loads(item["envelope"])
+        etype=item["event_type"]
+        from .detection import firewall_burst
+        firewall_burst(self,c,item,env)
+        self.record_indicator(c,item,env)
+        if etype.startswith(("file.","fim.","network.")) and item["occurred_at"]:
+            current=datetime.fromisoformat(item["occurred_at"].replace("Z","+00:00"))
+            candidates=rows(c,select(D.evidence).where(and_(D.evidence.c.asset_id==item["asset_id"],D.evidence.c.event_type=="process.create")).order_by(D.evidence.c.sequence.desc()).limit(200))
+            for prev in candidates:
+                if not prev["occurred_at"]:continue
+                delta=(current-datetime.fromisoformat(prev["occurred_at"].replace("Z","+00:00"))).total_seconds()
+                if 0<=delta<=(60 if etype.startswith("network.") else 30):
+                    subject=loads(prev["envelope"])["subject"];same=bool(subject.get("process_guid") and subject.get("process_guid")==env["subject"].get("process_guid"))
+                    key="C01:"+prev["id"]+":"+evidence_id
+                    if not row(c,select(D.incidents).where(D.incidents.c.dedup_key==key)):
+                        c.execute(D.incidents.insert().values(id=uid(),asset_id=item["asset_id"],title="Process followed by "+etype,confidence=.9 if same else .45,rule_id="C01/1.0",version=1,evidence_ids=dumps([prev["id"],evidence_id]),decisions="[]",created_at=now(),dedup_key=key))
+                    break
 
     def make_export(self,case_id,actor_id,evidence_ids,case_version,case_snapshot=None,notes_snapshot=None,ai_snapshot=None,job_id=None):
         deadline = time.monotonic() + self.settings.export_timeout_seconds
@@ -609,11 +612,19 @@ class Service:
                 with self.db.tx() as c:c.execute(update(D.jobs).where(D.jobs.c.id==job["id"]).values(state="COMPLETE",progress=100,result=dumps(result),updated_at=now(),error=None))
             except Exception as ex:
                 with self.db.tx() as c:
-                    attempts=job["attempts"]+1
-                    terminal = attempts>=3 or isinstance(ex, TimeoutError) or (
-                        isinstance(ex, DomainError) and (ex.status<500 or ex.code=="AI_TIMEOUT"))
-                    c.execute(update(D.jobs).where(D.jobs.c.id==job["id"]).values(state="FAILED" if terminal else "QUEUED",next_attempt=time.time()+min(600,5**attempts),error=type(ex).__name__+": "+str(ex)[:400],updated_at=now()))
+                    self._job_failed(c, job, ex)
         return job is not None
+
+    @staticmethod
+    def _job_failed(c, job, ex):
+        attempts = job["attempts"] + 1
+        terminal = attempts >= 3 or isinstance(ex, TimeoutError) or (
+            isinstance(ex, DomainError) and (ex.status < 500 or ex.code == "AI_TIMEOUT"))
+        c.execute(update(D.jobs).where(D.jobs.c.id == job["id"]).values(
+            state="FAILED" if terminal else "QUEUED", attempts=attempts, progress=0,
+            next_attempt=time.time() + min(600, 5 ** attempts),
+            error=type(ex).__name__ + ": " + str(ex)[:400], updated_at=now()))
+
     def maintenance(self):
         """Periodic anchoring is independent of slow transfer/model jobs."""
         with self.db.read() as c:latest=row(c,select(D.checkpoints).order_by(D.checkpoints.c.sequence.desc()).limit(1))
