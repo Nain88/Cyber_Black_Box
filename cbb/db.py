@@ -58,6 +58,8 @@ PERFORMANCE_INDEXES = (
     Index("ix_cbb_case_active_evidence", case_evidence.c.case_id, case_evidence.c.active, case_evidence.c.evidence_id),
     Index("ix_cbb_jobs_lane", jobs.c.state, jobs.c.kind, jobs.c.created_at, jobs.c.next_attempt),
     Index("ix_cbb_jobs_pending", jobs.c.state, jobs.c.created_at),
+    Index("ix_cbb_background_recent", jobs.c.created_at.desc(),
+          sqlite_where=jobs.c.kind != "analyze", postgresql_where=jobs.c.kind != "analyze"),
     Index("ix_cbb_backup_finished", jobs.c.updated_at.desc(),
           sqlite_where=jobs.c.kind == "mega-backup", postgresql_where=jobs.c.kind == "mega-backup"),
     Index("ix_cbb_receipts_pending", receipts.c.state, receipts.c.received_at),

@@ -776,14 +776,32 @@ def create_app(settings=None):
     def verifications(u=Depends(user)):
         with service.db.read() as c:return [{**r,"result":loads(r["result"])} for r in rows(c,select(D.verifications).order_by(D.verifications.c.created_at.desc()).limit(50))]
 
+    def visible_jobs(u, summary=False):
+        fields = [col for col in D.jobs.c if not summary or col.name not in {"payload", "result", "operation_key"}]
+        query = select(*fields).where(D.jobs.c.kind != "analyze")
+        if u["role"] != "admin":
+            query = query.where(D.jobs.c.actor_id == u["id"])
+        return query
+
+    def job_details(job):
+        return {**job, "payload": loads(job["payload"], {}), "result": loads(job["result"], {})}
+
     @app.get("/api/v1/jobs")
-    def jobs(u=Depends(user)):
+    def jobs(summary: bool = False, exports_only: bool = False, u=Depends(user)):
+        query = visible_jobs(u, summary)
+        if exports_only:
+            query = query.where(D.jobs.c.kind == "export")
         with service.db.read() as c:
-            query=select(D.jobs).where(D.jobs.c.kind!="analyze").order_by(D.jobs.c.created_at.desc()).limit(100)
-            if u["role"]!="admin":query=query.where(D.jobs.c.actor_id==u["id"])
-            result=rows(c,query)
-            for r in result:r["result"]=loads(r["result"],{});r["payload"]=loads(r["payload"],{})
-            return result
+            records = rows(c, query.order_by(D.jobs.c.created_at.desc()).limit(100))
+        return records if summary else [job_details(job) for job in records]
+
+    @app.get("/api/v1/jobs/{jid}")
+    def job_detail(jid: str, u=Depends(user)):
+        with service.db.read() as c:
+            job = row(c, visible_jobs(u).where(D.jobs.c.id == jid))
+        if not job:
+            raise DomainError("NOT_FOUND", "Job not found", 404)
+        return job_details(job)
 
     @app.post("/api/v1/jobs/{jid}/retry")
     def retry(jid:str,u=Depends(user)):
