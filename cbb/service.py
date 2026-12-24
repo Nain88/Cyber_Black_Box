@@ -662,8 +662,18 @@ class Service:
         policy=mega_settings(self)
         if policy["enabled"] and policy["automatic"]:
             with self.db.tx() as c:
-                latest_backup=row(c,select(D.jobs).where(D.jobs.c.kind=="mega-backup").order_by(D.jobs.c.created_at.desc()).limit(1))
-                if not latest_backup or (latest_backup["state"] in {"COMPLETE","FAILED"} and time.time()-datetime.fromisoformat(latest_backup["created_at"].replace("Z","+00:00")).timestamp()>policy["interval_minutes"]*60):self.create_job(c,"mega-backup","system",{"actor_id":"system"})
+                # A recovered job can be older than the newest completed backup.
+                # Respect the last finish time, including a long transfer or a retry.
+                active = c.scalar(select(D.jobs.c.id).where(
+                    D.jobs.c.kind == "mega-backup", D.jobs.c.state.in_(("QUEUED", "RUNNING"))
+                ).limit(1))
+                if not active:
+                    finished = c.scalar(select(D.jobs.c.updated_at).where(
+                        D.jobs.c.kind == "mega-backup", D.jobs.c.state.in_(("COMPLETE", "FAILED"))
+                    ).order_by(D.jobs.c.updated_at.desc()).limit(1))
+                    if not finished or time.time() - datetime.fromisoformat(
+                            finished.replace("Z", "+00:00")).timestamp() >= policy["interval_minutes"] * 60:
+                        self.create_job(c, "mega-backup", "system", {"actor_id": "system"})
         if policy["enabled"] and policy["expire_logs"]:
             with self.db.read() as c:
                 latest_expiry = row(c, select(D.jobs).where(
