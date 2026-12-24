@@ -591,9 +591,36 @@ class Service:
             self._run_next_job(True, lane)
             return
         self.seal_pending()
-        deadline=time.monotonic()+1.0
-        for _ in range(50):
-            if time.monotonic()>=deadline or not self._run_next_job(False):break
+        deadline = time.monotonic() + 1.0
+        for _ in range(8):
+            if time.monotonic() >= deadline or not self._analyze_batch():
+                break
+
+    def _analyze_batch(self):
+        """Commit short groups of DB-only jobs. Keep file sealing and external work separate."""
+        with self.db.tx() as c:
+            # Database.tx serializes writers before selection on SQLite and PostgreSQL.
+            deadline = time.monotonic() + .10
+            jobs = rows(c, select(D.jobs).where(
+                D.jobs.c.state == "QUEUED", D.jobs.c.kind == "analyze",
+                D.jobs.c.next_attempt <= time.time(),
+            ).order_by(D.jobs.c.created_at).limit(25))
+            processed = 0
+            for job in jobs:
+                if processed and time.monotonic() >= deadline:
+                    break
+                try:
+                    # Rolling back one detector must also roll back its audit and alerts.
+                    with c.begin_nested():
+                        evidence_id = loads(job["payload"])["evidence_id"]
+                        self._analyze_evidence(c, evidence_id)
+                        c.execute(update(D.jobs).where(D.jobs.c.id == job["id"]).values(
+                            state="COMPLETE", attempts=job["attempts"] + 1, progress=100,
+                            result=dumps({"analyzed": evidence_id}), updated_at=now(), error=None))
+                except Exception as ex:
+                    self._job_failed(c, job, ex)
+                processed += 1
+            return processed
 
     def _run_next_job(self,background,lane=None):
         with self.db.tx() as c:
