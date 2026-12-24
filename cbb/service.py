@@ -218,8 +218,14 @@ class Service:
     @staticmethod
     def _read_wrapper(f, item):
         f.seek(item["raw_offset"])
-        wrapper = loads(f.read(item["raw_length"]))
-        if wrapper["evidence_id"]!=item["id"]:raise ValueError("Raw wrapper identity mismatch")
+        try:
+            wrapper = loads(f.read(item["raw_length"]))
+        except RecursionError as exc:
+            raise ValueError("Invalid raw record nesting") from exc
+        if not isinstance(wrapper, dict) or not isinstance(wrapper.get("raw_base64"), str):
+            raise ValueError("Invalid raw record format")
+        if wrapper.get("evidence_id") != item["id"]:
+            raise ValueError("Raw wrapper identity mismatch")
         return base64.b64decode(wrapper["raw_base64"],validate=True)
 
     def checkpoint(self,actor="system"):
@@ -328,6 +334,8 @@ class Service:
                                 current_segment = item["segment_id"]
                             raw = self._read_wrapper(current_file, item)
                             env=loads(item["envelope"])
+                            if not isinstance(env, dict) or not isinstance(env.get("raw"), dict):
+                                raise ValueError("Invalid evidence envelope")
                             if sha(raw)!=item["raw_sha256"] or sha(raw)!=env["raw"]["sha256"]:failures.append({"code":"RAW_HASH_MISMATCH","target":item["id"]})
                             expected_ref={"segment_id":item["segment_id"],"offset":str(item["raw_offset"]),"length":str(item["raw_length"]),"sha256":item["raw_sha256"]}
                             projections=("collector_id","asset_id","source_type","event_type","occurred_at","received_at","severity","summary")
