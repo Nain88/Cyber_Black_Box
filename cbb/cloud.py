@@ -276,10 +276,15 @@ def replicate_mega(service,payload):
         # Content-addressed remote names do not overwrite a prior different version.
         folder=prefix+"/objects/"+digest
         destination=folder+"/"+path.name
-        mega_command("mkdir","-p",folder)
-        mega_command("put",str(path),folder+"/")
         tracked = kind in LOG_SUFFIXES and ((old and old["remote_handle"]) or (not old and policy["expire_logs"]))
+        # If a transfer completed just before an interruption, keep its exact node.
+        # Still download, compare the digest and recheck the handle before registering it.
         handle = mega_file_handle(destination) if tracked else None
+        if not handle:
+            mega_command("mkdir","-p",folder)
+            mega_command("put",str(path),folder+"/")
+            if tracked:
+                handle = mega_file_handle(destination)
         if tracked and not handle:
             raise DomainError("MEGA_FILE_IDENTITY", "Uploaded log has no verifiable MEGA file identity.", 503)
         if file_sha(path)!=digest:raise DomainError("UPLOAD_RACE","Local object changed while uploading; no verified backup recorded",409)
