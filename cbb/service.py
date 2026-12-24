@@ -569,12 +569,14 @@ class Service:
         if job["kind"]=="ai-assist":
             from .assistant import analyze_case
             return analyze_case(self,payload)
-        if job["kind"]=="train":
-            from .analytics import train
-            return train(self,payload)
-        if job["kind"]=="score":
-            from .analytics import score
-            return score(self,payload)
+        if job["kind"] in ("train", "score"):
+            with self.db.read() as c:
+                actor = row(c, select(D.users.c.role, D.users.c.active).where(D.users.c.id == job["actor_id"]))
+                if not actor or not actor["active"] or actor["role"] != "admin":
+                    raise DomainError("ACCESS_REVOKED", "Model job requires an active administrator", 403)
+            from .analytics import train, score
+            payload["actor_id"] = job["actor_id"]
+            return (train if job["kind"] == "train" else score)(self, payload)
         if job["kind"]=="replicate":return self.replicate()
         if job["kind"]=="pcap":
             from .integrations import process_pcap
