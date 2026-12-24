@@ -145,7 +145,7 @@ class Service:
         for seg in rows(c,select(D.segments).where(D.segments.c.closed==False)):
             path=self.root/seg["path"]
             if path.exists():
-                digest=sha(path.read_bytes())
+                digest=file_sha(path)
                 c.execute(update(D.segments).where(D.segments.c.id==seg["id"]).values(closed=True,sha256=digest,size=path.stat().st_size))
                 entries=rows(c,select(D.evidence).where(D.evidence.c.segment_id==seg["id"]).order_by(D.evidence.c.sequence))
                 manifest={"segment_id":seg["id"],"sha256":digest,"size":str(path.stat().st_size),"records":[{"id":r["id"],"sequence":str(r["sequence"]),"offset":str(r["raw_offset"]),"length":str(r["raw_length"]),"envelope":base64.b64encode(r["envelope"]).decode(),"record_hash":r["record_hash"],"previous_hash":r["previous_hash"]} for r in entries]}
@@ -297,7 +297,8 @@ class Service:
                 try:trusted=verify_signature(cp,"CBB-CHECKPOINT-v1",self.deployment["public_key"])
                 except Exception:failures.append({"code":"BAD_SIGNATURE","target":"checkpoint"})
             previous_cp="0"*64
-            for cp_index, saved in enumerate(tracked(rows(c,select(D.checkpoints).order_by(D.checkpoints.c.sequence))),1):
+            checkpoints = select(D.checkpoints).order_by(D.checkpoints.c.sequence)
+            for cp_index, saved in enumerate(tracked(c.execute(checkpoints.execution_options(yield_per=16)).mappings()), 1):
                 check_budget()
                 try:
                     doc=loads(saved["document"]);value=verify_signature(doc,"CBB-CHECKPOINT-v1",self.deployment["public_key"])
@@ -312,7 +313,7 @@ class Service:
                 anchor = next((h for h in trusted["chains"] if h["purpose"] == purpose), None) if trusted else None
                 anchor_sequence = int(anchor["sequence"]) if anchor else None
                 anchored_hash = previous if anchor_sequence == 0 else None
-                for item in tracked(c.execute(select(table).order_by(table.c.sequence)).mappings()):
+                for item in tracked(c.execute(select(table).order_by(table.c.sequence).execution_options(yield_per=256)).mappings()):
                     check_budget()
                     if item["sequence"]!=expected:failures.append({"code":"MISSING_RECORD","target":purpose,"sequence":expected})
                     if item["previous_hash"]!=previous:failures.append({"code":"BROKEN_LINK","target":item["id"]})
@@ -352,7 +353,7 @@ class Service:
             for seg in tracked(rows(c,select(D.segments).where(D.segments.c.closed==True))):
                 check_budget()
                 try:
-                    if sha((self.root/seg["path"]).read_bytes())!=seg["sha256"]:failures.append({"code":"SEGMENT_MISMATCH","target":seg["id"]})
+                    if file_sha(self.root/seg["path"])!=seg["sha256"]:failures.append({"code":"SEGMENT_MISMATCH","target":seg["id"]})
                 except OSError:failures.append({"code":"SEGMENT_UNAVAILABLE","target":seg["id"]})
             if trusted:
                 for seg in trusted.get("segments",[]):
@@ -363,7 +364,7 @@ class Service:
                             manifest=(self.root/actual["path"]).with_suffix(".manifest.json").read_bytes()
                             if sha(manifest)!=seg["manifest_sha256"]:failures.append({"code":"MANIFEST_MODIFIED","target":seg["id"]})
                         except OSError:failures.append({"code":"MANIFEST_UNAVAILABLE","target":seg["id"]})
-            for artifact in tracked(rows(c,select(D.artifacts))):
+            for artifact in tracked(c.execute(select(D.artifacts).execution_options(yield_per=128)).mappings()):
                 check_budget()
                 try:
                     import hashlib
